@@ -2,7 +2,7 @@
 
   simd wrapper by c/c++ single-header.
 
-## Build
+## Build and test
 
  supported: 
 
