@@ -20,6 +20,11 @@
 #include <time.h>
 #include "ccsimd.h"
 
+#if !defined(_WIN32)
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
+
 /* MSVC's C11 mode has incomplete _Alignas support; use its own specifier. */
 #if defined(_MSC_VER)
 #define TEST_ALIGN16 __declspec(align(16))
@@ -441,6 +446,74 @@ static void test_partial_short_buffer(void) {
     for (i = 9; i < 16; i++) CHECK(out[i] == 0,    "short buffer partial [n..16) zero");
     free(p);
 }
+
+#if !defined(_WIN32)
+/* End the buffer at a PROT_NONE page so any read past p[n-1] faults. */
+static void test_partial_guard_page(void) {
+    long page = sysconf(_SC_PAGESIZE);
+    void *mem = NULL;
+    uint8_t *base, *end;
+    int i;
+
+    if (page <= 0) { CHECK(0, "guard page size"); return; }
+    if (posix_memalign(&mem, (size_t)page, (size_t)page * 2) != 0) {
+        CHECK(0, "guard page alloc");
+        return;
+    }
+    base = (uint8_t*)mem;
+    if (mprotect(base + page, (size_t)page, PROT_NONE) != 0) {
+        free(mem);
+        CHECK(0, "guard page mprotect");
+        return;
+    }
+    end = base + page;
+
+    {
+        uint8_t *p = end - 9;
+        uint8_t out[16];
+        for (i = 0; i < 16; i++) out[i] = 0xEE;
+        for (i = 0; i < 9; i++) p[i] = (uint8_t)(0x40 + i);
+        simd_store_u8(out, simd_load_u8_partial(p, 9));
+        for (i = 0; i < 9; i++)  CHECK(out[i] == (uint8_t)(0x40 + i), "guard u8 [0..9)");
+        for (i = 9; i < 16; i++) CHECK(out[i] == 0, "guard u8 zero fill");
+    }
+    {
+        uint8_t *p = end - 15;
+        uint8_t out[16];
+        for (i = 0; i < 15; i++) p[i] = (uint8_t)(0x50 + i);
+        simd_store_u8(out, simd_load_u8_partial(p, 15));
+        for (i = 0; i < 15; i++) CHECK(out[i] == (uint8_t)(0x50 + i), "guard u8 [0..15)");
+        CHECK(out[15] == 0, "guard u8 [15] zero");
+    }
+    {
+        uint16_t *p = (uint16_t*)(void*)(end - 5 * (long)sizeof(uint16_t));
+        uint16_t out[8];
+        for (i = 0; i < 5; i++) p[i] = (uint16_t)(0x6000 + i);
+        simd_store_u16(out, simd_load_u16_partial(p, 5));
+        for (i = 0; i < 5; i++) CHECK(out[i] == (uint16_t)(0x6000 + i), "guard u16 [0..5)");
+        for (i = 5; i < 8; i++) CHECK(out[i] == 0, "guard u16 zero fill");
+    }
+    {
+        int32_t *p = (int32_t*)(void*)(end - 3 * (long)sizeof(int32_t));
+        int32_t out[4];
+        for (i = 0; i < 3; i++) p[i] = (int32_t)(0x70000000 + i);
+        simd_store_i32(out, simd_load_i32_partial(p, 3));
+        for (i = 0; i < 3; i++) CHECK(out[i] == (int32_t)(0x70000000 + i), "guard i32 [0..3)");
+        CHECK(out[3] == 0, "guard i32 zero fill");
+    }
+    {
+        float *p = (float*)(void*)(end - 3 * (long)sizeof(float));
+        float out[4];
+        for (i = 0; i < 3; i++) p[i] = (float)i + 0.5f;
+        simd_store_f32(out, simd_load_f32_partial(p, 3));
+        for (i = 0; i < 3; i++) CHECK(out[i] == (float)i + 0.5f, "guard f32 [0..3)");
+        CHECK(out[3] == 0.0f, "guard f32 zero fill");
+    }
+
+    mprotect(base + page, (size_t)page, PROT_READ | PROT_WRITE);
+    free(mem);
+}
+#endif
 
 /* n > lanes must clamp; `_safe` aliases must behave like the partial loads. */static void test_partial_bounds(void) {
     uint8_t  in8[16],  out8[16];
@@ -924,25 +997,32 @@ static bench_result bench_movemask_u8(void) {
         (double)BENCH_ITERS*BENCH_NVEC*16.0);
 }
 
-/* 新增加载接口 bench: partial load */
-static bench_result bench_partial_load_u8(void) {
-    uint8_t a[BENCH_NVEC][16];
-    simd_v8u_16 acc; int i; unsigned long long it; double t0, t1, ns;
-    for (i = 0; i < BENCH_NVEC; i++) {
-        int j; for (j = 0; j < 16; j++) a[i][j] = rnd_u8();
-    }
-    acc = simd_set1_u8(0);
-    t0 = now_ns();
-    for (it = 0; it < BENCH_ITERS; it++)
-        for (i = 0; i < BENCH_NVEC; i++)
-            acc = simd_add_u8(acc, simd_load_u8_partial(a[i], 9));
-    t1 = now_ns();
-    simd_store_u8(a[0], acc); g_sink = a[0][0];
-    ns = t1 - t0;
-    return make_result("load_partial9_u8", ns,
-        (double)BENCH_ITERS*BENCH_NVEC,
-        (double)BENCH_ITERS*BENCH_NVEC*16.0);
+/* 新增加载接口 bench: partial load, several n values.  N must stay a
+ * literal so the partial-load fast paths are specialised per call site. */
+#define BENCH_PARTIAL_U8(N, NAME)                                          \
+static bench_result bench_partial_load_u8_##N(void) {                      \
+    uint8_t a[BENCH_NVEC][16];                                             \
+    simd_v8u_16 acc; int i; unsigned long long it; double t0, t1, ns;     \
+    for (i = 0; i < BENCH_NVEC; i++) {                                     \
+        int j; for (j = 0; j < 16; j++) a[i][j] = rnd_u8();               \
+    }                                                                      \
+    acc = simd_set1_u8(0);                                                 \
+    t0 = now_ns();                                                         \
+    for (it = 0; it < BENCH_ITERS; it++)                                   \
+        for (i = 0; i < BENCH_NVEC; i++)                                   \
+            acc = simd_add_u8(acc, simd_load_u8_partial(a[i], N));         \
+    t1 = now_ns();                                                         \
+    simd_store_u8(a[0], acc); g_sink = a[0][0];                            \
+    ns = t1 - t0;                                                          \
+    return make_result(NAME, ns,                                           \
+        (double)BENCH_ITERS*BENCH_NVEC,                                    \
+        (double)BENCH_ITERS*BENCH_NVEC*(double)(N));                       \
 }
+
+BENCH_PARTIAL_U8(1,  "load_partial1_u8")
+BENCH_PARTIAL_U8(8,  "load_partial8_u8")
+BENCH_PARTIAL_U8(9,  "load_partial9_u8")
+BENCH_PARTIAL_U8(15, "load_partial15_u8")
 
 /* 新增加载接口 bench: aligned load (aligned 数组) */
 static bench_result bench_aligned_load_u8(void) {
@@ -1085,7 +1165,7 @@ static bench_result run_bench(bench_result (*fn)(void)) {
  * ============================================================ */
 int main(void) {
     int i;
-    bench_result results[12];
+    bench_result results[15];
     printf("ccsimd.h correctness tests\n");
     printf("--------------------------\n");
     test_load_store();
@@ -1109,6 +1189,9 @@ int main(void) {
     test_partial();
     test_partial_short_buffer();
     test_partial_bounds();
+#if !defined(_WIN32)
+    test_partial_guard_page();
+#endif
     test_stream();
     test_lane();
     test_runtime_detect();
@@ -1131,12 +1214,15 @@ int main(void) {
     results[7]  = run_bench(bench_hsum_i32);
     results[8]  = run_bench(bench_shuffle_u8);
     results[9]  = run_bench(bench_movemask_u8);
-    results[10] = run_bench(bench_partial_load_u8);
+    results[10] = run_bench(bench_partial_load_u8_9);
     results[11] = run_bench(bench_aligned_load_u8);
+    results[12] = run_bench(bench_partial_load_u8_1);
+    results[13] = run_bench(bench_partial_load_u8_8);
+    results[14] = run_bench(bench_partial_load_u8_15);
 
     printf("%-20s %14s %14s\n", "operation", "ns/vector", "ns/element");
     printf("%-20s %14s %14s\n", "---------", "---------", "----------");
-    for (i = 0; i < 12; i++) {
+    for (i = 0; i < 15; i++) {
         printf("%-20s %14.3f %14.3f\n",
                results[i].name, results[i].ns_per_vec, results[i].ns_per_elem);
     }
