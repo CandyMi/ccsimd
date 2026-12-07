@@ -133,6 +133,12 @@ typedefs over native intrinsics, so raw intrinsics remain usable.
   uses `vdotq_u32` for `sad_u8`; `__ARM_FEATURE_MATMUL_INT8` (I8MM) uses
   `vusdotq_s32` for `maddubs_u8`.  Keep the baseline fallback and exercise
   both with `-march=armv8.2-a+dotprod+i8mm` plus qemu `-cpu max`.
+- NEON2 also has an optional SVE fast path for partial load/store and
+  streaming store: enabled by `__ARM_FEATURE_SVE` (opt out with
+  `SIMD256_NO_SVE`), used only when `svcntb() >= 32`, and falling back to
+  NEON2 on VL=128.  Keep the public `struct{lo,hi}` types and ABI; exercise
+  it with `-march=armv8.5-a+sve2` and qemu `sve-max-vq=2` plus
+  `sve-max-vq=1`.
 - Private helpers use the `simd256_priv_` prefix and are excluded from
   `tools/check_api2.sh`; they are not part of the public API surface.
 - Any new 256-bit operator needs differential tests in `test2.c`, an

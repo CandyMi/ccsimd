@@ -53,40 +53,110 @@ extern "C" {
 #define SIMD256_LANES_F64 4
 
 /* ============================================================
+ * Optional SVE fast paths (NEON2 only)
+ *
+ * The public types stay NEON2 structs, so ABI and layout do not change.
+ * Only operators that can do useful work in one SVE pass use SVE:
+ * partial load/store and the streaming store.  Runtime code checks
+ * svcntb() >= 32 (VL >= 256 bits) and falls back to the NEON2 path on
+ * VL=128 hardware.  Define SIMD256_NO_SVE to opt out entirely.
+ * ============================================================ */
+#if defined(SIMD256_ARCH_NEON2) && defined(__ARM_FEATURE_SVE) && \
+    !defined(SIMD256_NO_SVE)
+#  include <arm_sve.h>
+#  define SIMD256_SVE_FAST 1
+#endif
+
+/* ============================================================
+ * Vector type attributes
+ *
+ * A 256-bit value is always 32 bytes and 32-byte aligned.  AVX2's
+ * __m256/__m256i/__m256d already provide that alignment; the NEON2
+ * structs need it explicitly so arrays and the aligned/streaming
+ * store contracts behave identically on both backends.
+ *
+ * may_alias lets callers reinterpret arbitrary objects through a
+ * simd256_v* pointer.  GCC's __m256i already carries may_alias, but
+ * Clang's does not, so the public typedefs spell it out.  MSVC has no
+ * equivalent typedef attribute; its __m256i is already aligned(32).
+ * ============================================================ */
+#if defined(__GNUC__) || defined(__clang__)
+#  define SIMD256_ALIGN32   __attribute__((aligned(32)))
+#  define SIMD256_MAY_ALIAS __attribute__((may_alias))
+#else
+#  define SIMD256_ALIGN32
+#  define SIMD256_MAY_ALIAS
+#endif
+
+/* ============================================================
  * Vector type typedefs
  * ============================================================ */
 #if defined(SIMD256_ARCH_AVX2)
-typedef __m256i simd256_v8u_32;
-typedef __m256i simd256_v8i_32;
-typedef __m256i simd256_v16u_16;
-typedef __m256i simd256_v16i_16;
-typedef __m256i simd256_v32i_8;
-typedef __m256  simd256_v32f_8;
-typedef __m256i simd256_v64i_4;
-typedef __m256i simd256_v64u_4;
-typedef __m256d simd256_v64f_4;
+typedef __m256i SIMD256_ALIGN32 SIMD256_MAY_ALIAS simd256_v8u_32;
+typedef __m256i SIMD256_ALIGN32 SIMD256_MAY_ALIAS simd256_v8i_32;
+typedef __m256i SIMD256_ALIGN32 SIMD256_MAY_ALIAS simd256_v16u_16;
+typedef __m256i SIMD256_ALIGN32 SIMD256_MAY_ALIAS simd256_v16i_16;
+typedef __m256i SIMD256_ALIGN32 SIMD256_MAY_ALIAS simd256_v32i_8;
+typedef __m256  SIMD256_ALIGN32 SIMD256_MAY_ALIAS simd256_v32f_8;
+typedef __m256i SIMD256_ALIGN32 SIMD256_MAY_ALIAS simd256_v64i_4;
+typedef __m256i SIMD256_ALIGN32 SIMD256_MAY_ALIAS simd256_v64u_4;
+typedef __m256d SIMD256_ALIGN32 SIMD256_MAY_ALIAS simd256_v64f_4;
 #else /* SIMD256_ARCH_NEON2 */
-typedef struct { uint8x16_t  lo, hi; } simd256_v8u_32;
-typedef struct { int8x16_t   lo, hi; } simd256_v8i_32;
-typedef struct { uint16x8_t  lo, hi; } simd256_v16u_16;
-typedef struct { int16x8_t   lo, hi; } simd256_v16i_16;
-typedef struct { int32x4_t   lo, hi; } simd256_v32i_8;
-typedef struct { float32x4_t lo, hi; } simd256_v32f_8;
-typedef struct { int64x2_t   lo, hi; } simd256_v64i_4;
-typedef struct { uint64x2_t  lo, hi; } simd256_v64u_4;
-typedef struct { float64x2_t lo, hi; } simd256_v64f_4;
+typedef struct { uint8x16_t  lo, hi; } SIMD256_ALIGN32 SIMD256_MAY_ALIAS simd256_v8u_32;
+typedef struct { int8x16_t   lo, hi; } SIMD256_ALIGN32 SIMD256_MAY_ALIAS simd256_v8i_32;
+typedef struct { uint16x8_t  lo, hi; } SIMD256_ALIGN32 SIMD256_MAY_ALIAS simd256_v16u_16;
+typedef struct { int16x8_t   lo, hi; } SIMD256_ALIGN32 SIMD256_MAY_ALIAS simd256_v16i_16;
+typedef struct { int32x4_t   lo, hi; } SIMD256_ALIGN32 SIMD256_MAY_ALIAS simd256_v32i_8;
+typedef struct { float32x4_t lo, hi; } SIMD256_ALIGN32 SIMD256_MAY_ALIAS simd256_v32f_8;
+typedef struct { int64x2_t   lo, hi; } SIMD256_ALIGN32 SIMD256_MAY_ALIAS simd256_v64i_4;
+typedef struct { uint64x2_t  lo, hi; } SIMD256_ALIGN32 SIMD256_MAY_ALIAS simd256_v64u_4;
+typedef struct { float64x2_t lo, hi; } SIMD256_ALIGN32 SIMD256_MAY_ALIAS simd256_v64f_4;
+#endif
+
+/* Layout contract: every public type is one 32-byte, 32-byte-aligned
+ * vector with exactly SIMD256_LANES_* elements of its declared type. */
+#if defined(_MSC_VER)
+#  define SIMD256_ALIGNOF(T) __alignof(T)
+#elif defined(__cplusplus)
+#  define SIMD256_ALIGNOF(T) alignof(T)
+#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+#  define SIMD256_ALIGNOF(T) _Alignof(T)
+#else
+#  define SIMD256_ALIGNOF(T) 0
 #endif
 
 #if defined(__cplusplus)
-static_assert(sizeof(simd256_v8u_32) == 32, "ccsimd2: 256-bit vector type must be 32 bytes");
-static_assert(sizeof(simd256_v32i_8) == 32, "ccsimd2: 256-bit i32 vector type must be 32 bytes");
-static_assert(sizeof(simd256_v32f_8) == 32, "ccsimd2: 256-bit f32 vector type must be 32 bytes");
-static_assert(sizeof(simd256_v64f_4) == 32, "ccsimd2: 256-bit f64 vector type must be 32 bytes");
+#  define SIMD256_STATIC_ASSERT(cond, msg) static_assert(cond, msg)
 #elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
-_Static_assert(sizeof(simd256_v8u_32) == 32, "ccsimd2: 256-bit vector type must be 32 bytes");
-_Static_assert(sizeof(simd256_v32i_8) == 32, "ccsimd2: 256-bit i32 vector type must be 32 bytes");
-_Static_assert(sizeof(simd256_v32f_8) == 32, "ccsimd2: 256-bit f32 vector type must be 32 bytes");
-_Static_assert(sizeof(simd256_v64f_4) == 32, "ccsimd2: 256-bit f64 vector type must be 32 bytes");
+#  define SIMD256_STATIC_ASSERT(cond, msg) _Static_assert(cond, msg)
+#else
+#  define SIMD256_STATIC_ASSERT(cond, msg) /* C99: no layout assertion */
+#endif
+
+#define SIMD256_ASSERT_LAYOUT(T, ELEM, N)                                          \
+    SIMD256_STATIC_ASSERT(sizeof(T) == 32, #T ": size must be 32 bytes");          \
+    SIMD256_STATIC_ASSERT(SIMD256_ALIGNOF(T) == 32, #T ": align must be 32");      \
+    SIMD256_STATIC_ASSERT(sizeof(T) / sizeof(ELEM) == (N), #T ": lane count")
+
+SIMD256_ASSERT_LAYOUT(simd256_v8u_32,  uint8_t,  SIMD256_LANES_U8);
+SIMD256_ASSERT_LAYOUT(simd256_v8i_32,  int8_t,   SIMD256_LANES_U8);
+SIMD256_ASSERT_LAYOUT(simd256_v16u_16, uint16_t, SIMD256_LANES_U16);
+SIMD256_ASSERT_LAYOUT(simd256_v16i_16, int16_t,  SIMD256_LANES_U16);
+SIMD256_ASSERT_LAYOUT(simd256_v32i_8,  int32_t,  SIMD256_LANES_I32);
+SIMD256_ASSERT_LAYOUT(simd256_v32f_8,  float,    SIMD256_LANES_F32);
+SIMD256_ASSERT_LAYOUT(simd256_v64i_4,  int64_t,  SIMD256_LANES_I64);
+SIMD256_ASSERT_LAYOUT(simd256_v64u_4,  uint64_t, SIMD256_LANES_U64);
+SIMD256_ASSERT_LAYOUT(simd256_v64f_4,  double,   SIMD256_LANES_F64);
+
+#if defined(SIMD256_ARCH_AVX2) && !defined(__cplusplus) && \
+    (defined(__GNUC__) || defined(__clang__))
+/* The public types must remain the native AVX2 types, not a wrapper. */
+SIMD256_STATIC_ASSERT(__builtin_types_compatible_p(simd256_v8u_32, __m256i),
+                      "ccsimd2: AVX2 integer types must map to __m256i");
+SIMD256_STATIC_ASSERT(__builtin_types_compatible_p(simd256_v32f_8, __m256),
+                      "ccsimd2: AVX2 f32 type must map to __m256");
+SIMD256_STATIC_ASSERT(__builtin_types_compatible_p(simd256_v64f_4, __m256d),
+                      "ccsimd2: AVX2 f64 type must map to __m256d");
 #endif
 
 static inline int simd256_is_aligned32(const void* p)
@@ -264,54 +334,130 @@ static inline void simd256_store_f32_partial(float* p, simd256_v32f_8 v, size_t 
 #else /* SIMD256_ARCH_NEON2 */
 static inline simd256_v8u_32 simd256_load_u8_partial(const uint8_t* p, size_t n)
 {
-    simd256_v8u_32 r;
-    r.lo = simd_load_u8_partial(p, n < 16 ? n : 16);
-    r.hi = n > 16 ? simd_load_u8_partial(p + 16, n - 16) : vdupq_n_u8(0);
-    return r;
+#if defined(SIMD256_SVE_FAST)
+    if (svcntb() >= 32) {
+        simd256_v8u_32 r;
+        svbool_t pg = svwhilelt_b8_u32(0, (uint32_t)(n < 32 ? n : 32));
+        svuint8_t z = svld1_u8(pg, p);
+        svst1_u8(svwhilelt_b8_u32(0, 32), (uint8_t*)&r, z);
+        return r;
+    }
+#endif
+    {
+        simd256_v8u_32 r;
+        r.lo = simd_load_u8_partial(p, n < 16 ? n : 16);
+        r.hi = n > 16 ? simd_load_u8_partial(p + 16, n - 16) : vdupq_n_u8(0);
+        return r;
+    }
 }
 static inline simd256_v16u_16 simd256_load_u16_partial(const uint16_t* p, size_t n)
 {
-    simd256_v16u_16 r;
-    r.lo = simd_load_u16_partial(p, n < 8 ? n : 8);
-    r.hi = n > 8 ? simd_load_u16_partial(p + 8, n - 8) : vdupq_n_u16(0);
-    return r;
+#if defined(SIMD256_SVE_FAST)
+    if (svcntb() >= 32) {
+        simd256_v16u_16 r;
+        svbool_t pg = svwhilelt_b16_u32(0, (uint32_t)(n < 16 ? n : 16));
+        svuint16_t z = svld1_u16(pg, p);
+        svst1_u16(svwhilelt_b16_u32(0, 16), (uint16_t*)&r, z);
+        return r;
+    }
+#endif
+    {
+        simd256_v16u_16 r;
+        r.lo = simd_load_u16_partial(p, n < 8 ? n : 8);
+        r.hi = n > 8 ? simd_load_u16_partial(p + 8, n - 8) : vdupq_n_u16(0);
+        return r;
+    }
 }
 static inline simd256_v32i_8 simd256_load_i32_partial(const int32_t* p, size_t n)
 {
-    simd256_v32i_8 r;
-    r.lo = simd_load_i32_partial(p, n < 4 ? n : 4);
-    r.hi = n > 4 ? simd_load_i32_partial(p + 4, n - 4) : vdupq_n_s32(0);
-    return r;
+#if defined(SIMD256_SVE_FAST)
+    if (svcntb() >= 32) {
+        simd256_v32i_8 r;
+        svbool_t pg = svwhilelt_b32_u32(0, (uint32_t)(n < 8 ? n : 8));
+        svint32_t z = svld1_s32(pg, p);
+        svst1_s32(svwhilelt_b32_u32(0, 8), (int32_t*)&r, z);
+        return r;
+    }
+#endif
+    {
+        simd256_v32i_8 r;
+        r.lo = simd_load_i32_partial(p, n < 4 ? n : 4);
+        r.hi = n > 4 ? simd_load_i32_partial(p + 4, n - 4) : vdupq_n_s32(0);
+        return r;
+    }
 }
 static inline simd256_v32f_8 simd256_load_f32_partial(const float* p, size_t n)
 {
-    simd256_v32f_8 r;
-    r.lo = simd_load_f32_partial(p, n < 4 ? n : 4);
-    r.hi = n > 4 ? simd_load_f32_partial(p + 4, n - 4) : vdupq_n_f32(0.0f);
-    return r;
+#if defined(SIMD256_SVE_FAST)
+    if (svcntb() >= 32) {
+        simd256_v32f_8 r;
+        svbool_t pg = svwhilelt_b32_u32(0, (uint32_t)(n < 8 ? n : 8));
+        svfloat32_t z = svld1_f32(pg, p);
+        svst1_f32(svwhilelt_b32_u32(0, 8), (float*)&r, z);
+        return r;
+    }
+#endif
+    {
+        simd256_v32f_8 r;
+        r.lo = simd_load_f32_partial(p, n < 4 ? n : 4);
+        r.hi = n > 4 ? simd_load_f32_partial(p + 4, n - 4) : vdupq_n_f32(0.0f);
+        return r;
+    }
 }
 
 static inline void simd256_store_u8_partial(uint8_t* p, simd256_v8u_32 v, size_t n)
 {
     if (n >= 32) { simd256_store_u8(p, v); return; }
+    if (n == 0) return;
+#if defined(SIMD256_SVE_FAST)
+    if (svcntb() >= 32) {
+        svuint8_t z = svld1_u8(svwhilelt_b8_u32(0, 32), (const uint8_t*)&v);
+        svst1_u8(svwhilelt_b8_u32(0, (uint32_t)n), p, z);
+        return;
+    }
+#endif
     simd_store_u8_partial(p, v.lo, n < 16 ? n : 16);
     if (n > 16) simd_store_u8_partial(p + 16, v.hi, n - 16);
 }
 static inline void simd256_store_u16_partial(uint16_t* p, simd256_v16u_16 v, size_t n)
 {
     if (n >= 16) { simd256_store_u16(p, v); return; }
+    if (n == 0) return;
+#if defined(SIMD256_SVE_FAST)
+    if (svcntb() >= 32) {
+        svuint16_t z = svld1_u16(svwhilelt_b16_u32(0, 16), (const uint16_t*)&v);
+        svst1_u16(svwhilelt_b16_u32(0, (uint32_t)n), p, z);
+        return;
+    }
+#endif
     simd_store_u16_partial(p, v.lo, n < 8 ? n : 8);
     if (n > 8) simd_store_u16_partial(p + 8, v.hi, n - 8);
 }
 static inline void simd256_store_i32_partial(int32_t* p, simd256_v32i_8 v, size_t n)
 {
     if (n >= 8) { simd256_store_i32(p, v); return; }
+    if (n == 0) return;
+#if defined(SIMD256_SVE_FAST)
+    if (svcntb() >= 32) {
+        svint32_t z = svld1_s32(svwhilelt_b32_u32(0, 8), (const int32_t*)&v);
+        svst1_s32(svwhilelt_b32_u32(0, (uint32_t)n), p, z);
+        return;
+    }
+#endif
     simd_store_i32_partial(p, v.lo, n < 4 ? n : 4);
     if (n > 4) simd_store_i32_partial(p + 4, v.hi, n - 4);
 }
 static inline void simd256_store_f32_partial(float* p, simd256_v32f_8 v, size_t n)
 {
     if (n >= 8) { simd256_store_f32(p, v); return; }
+    if (n == 0) return;
+#if defined(SIMD256_SVE_FAST)
+    if (svcntb() >= 32) {
+        svfloat32_t z = svld1_f32(svwhilelt_b32_u32(0, 8), (const float*)&v);
+        svst1_f32(svwhilelt_b32_u32(0, (uint32_t)n), p, z);
+        return;
+    }
+#endif
     simd_store_f32_partial(p, v.lo, n < 4 ? n : 4);
     if (n > 4) simd_store_f32_partial(p + 4, v.hi, n - 4);
 }
@@ -377,12 +523,72 @@ static inline void simd256_store_i32_stream(int32_t*  p, simd256_v32i_8  v){ _mm
 static inline void simd256_store_f32_stream(float*    p, simd256_v32f_8  v){ _mm256_stream_ps(p, v); }
 static inline void simd256_stream_fence(void){ _mm_sfence(); }
 #else /* SIMD256_ARCH_NEON2 */
-static inline void simd256_store_u8_stream (uint8_t*  p, simd256_v8u_32  v){ simd256_store_u8(p, v); }
-static inline void simd256_store_i8_stream (int8_t*   p, simd256_v8i_32  v){ simd256_store_i8(p, v); }
-static inline void simd256_store_u16_stream(uint16_t* p, simd256_v16u_16 v){ simd256_store_u16(p, v); }
-static inline void simd256_store_i16_stream(int16_t*  p, simd256_v16i_16 v){ simd256_store_i16(p, v); }
-static inline void simd256_store_i32_stream(int32_t*  p, simd256_v32i_8  v){ simd256_store_i32(p, v); }
-static inline void simd256_store_f32_stream(float*    p, simd256_v32f_8  v){ simd256_store_f32(p, v); }
+static inline void simd256_store_u8_stream(uint8_t* p, simd256_v8u_32 v)
+{
+#if defined(SIMD256_SVE_FAST)
+    if (svcntb() >= 32) {
+        svuint8_t z = svld1_u8(svwhilelt_b8_u32(0, 32), (const uint8_t*)&v);
+        svstnt1_u8(svwhilelt_b8_u32(0, 32), p, z);
+        return;
+    }
+#endif
+    simd256_store_u8(p, v);
+}
+static inline void simd256_store_i8_stream(int8_t* p, simd256_v8i_32 v)
+{
+#if defined(SIMD256_SVE_FAST)
+    if (svcntb() >= 32) {
+        svint8_t z = svld1_s8(svwhilelt_b8_u32(0, 32), (const int8_t*)&v);
+        svstnt1_s8(svwhilelt_b8_u32(0, 32), p, z);
+        return;
+    }
+#endif
+    simd256_store_i8(p, v);
+}
+static inline void simd256_store_u16_stream(uint16_t* p, simd256_v16u_16 v)
+{
+#if defined(SIMD256_SVE_FAST)
+    if (svcntb() >= 32) {
+        svuint16_t z = svld1_u16(svwhilelt_b16_u32(0, 16), (const uint16_t*)&v);
+        svstnt1_u16(svwhilelt_b16_u32(0, 16), p, z);
+        return;
+    }
+#endif
+    simd256_store_u16(p, v);
+}
+static inline void simd256_store_i16_stream(int16_t* p, simd256_v16i_16 v)
+{
+#if defined(SIMD256_SVE_FAST)
+    if (svcntb() >= 32) {
+        svint16_t z = svld1_s16(svwhilelt_b16_u32(0, 16), (const int16_t*)&v);
+        svstnt1_s16(svwhilelt_b16_u32(0, 16), p, z);
+        return;
+    }
+#endif
+    simd256_store_i16(p, v);
+}
+static inline void simd256_store_i32_stream(int32_t* p, simd256_v32i_8 v)
+{
+#if defined(SIMD256_SVE_FAST)
+    if (svcntb() >= 32) {
+        svint32_t z = svld1_s32(svwhilelt_b32_u32(0, 8), (const int32_t*)&v);
+        svstnt1_s32(svwhilelt_b32_u32(0, 8), p, z);
+        return;
+    }
+#endif
+    simd256_store_i32(p, v);
+}
+static inline void simd256_store_f32_stream(float* p, simd256_v32f_8 v)
+{
+#if defined(SIMD256_SVE_FAST)
+    if (svcntb() >= 32) {
+        svfloat32_t z = svld1_f32(svwhilelt_b32_u32(0, 8), (const float*)&v);
+        svstnt1_f32(svwhilelt_b32_u32(0, 8), p, z);
+        return;
+    }
+#endif
+    simd256_store_f32(p, v);
+}
 static inline void simd256_stream_fence(void){ }
 #endif
 

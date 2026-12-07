@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include <stddef.h>
 #include <time.h>
 
 #if defined(CCSIMD_FORCE_SCALAR) || \
@@ -93,6 +94,52 @@ static double now_ns(void)
 static void* aligned32_ptr(void* raw)
 {
     return (void*)(((uintptr_t)raw + 31u) & ~(uintptr_t)31u);
+}
+
+/* ============================================================
+ * Type layout / alignment contract
+ *
+ * The header enforces these at compile time; this test records the
+ * values in the binary and catches a toolchain that drops or ignores
+ * the aligned/may_alias typedef attributes.
+ * ============================================================ */
+#if defined(_MSC_VER)
+#  define TEST2_ALIGNOF(T) __alignof(T)
+#else
+#  define TEST2_ALIGNOF(T) __alignof__(T)
+#endif
+
+static void test2_layout(void)
+{
+    simd256_v8u_32 arr[2];
+
+    CHECK(sizeof(simd256_v8u_32)  == 32, "sizeof v8u_32");
+    CHECK(sizeof(simd256_v16u_16) == 32, "sizeof v16u_16");
+    CHECK(sizeof(simd256_v32i_8)  == 32, "sizeof v32i_8");
+    CHECK(sizeof(simd256_v32f_8)  == 32, "sizeof v32f_8");
+    CHECK(sizeof(simd256_v64f_4)  == 32, "sizeof v64f_4");
+
+    CHECK(TEST2_ALIGNOF(simd256_v8u_32)  == 32, "alignof v8u_32");
+    CHECK(TEST2_ALIGNOF(simd256_v16u_16) == 32, "alignof v16u_16");
+    CHECK(TEST2_ALIGNOF(simd256_v32i_8)  == 32, "alignof v32i_8");
+    CHECK(TEST2_ALIGNOF(simd256_v32f_8)  == 32, "alignof v32f_8");
+    CHECK(TEST2_ALIGNOF(simd256_v64f_4)  == 32, "alignof v64f_4");
+
+    printf("layout: sizeof(v8u_32)=%zu alignof(v8u_32)=%zu stride=%zu\n",
+           sizeof(simd256_v8u_32), (size_t)TEST2_ALIGNOF(simd256_v8u_32),
+           (size_t)((uintptr_t)&arr[1] - (uintptr_t)&arr[0]));
+
+    CHECK(sizeof(arr) == 64, "array size");
+    CHECK(simd256_is_aligned32(&arr[0]), "array[0] 32-byte aligned");
+    CHECK(simd256_is_aligned32(&arr[1]), "array[1] 32-byte aligned");
+    CHECK((size_t)((uintptr_t)&arr[1] - (uintptr_t)&arr[0]) == 32,
+          "array element stride");
+
+#if defined(SIMD256_ARCH_NEON2)
+    CHECK(offsetof(simd256_v8u_32, lo) == 0,  "NEON2 lo offset");
+    CHECK(offsetof(simd256_v8u_32, hi) == 16, "NEON2 hi offset");
+    CHECK(offsetof(simd256_v32f_8, hi) == 16, "NEON2 f32 hi offset");
+#endif
 }
 
 /* ============================================================
@@ -431,6 +478,10 @@ static void test2_runtime_detect(void)
 #endif
 #if defined(__ARM_FEATURE_MATMUL_INT8)
     printf("NEON2: i8mm path enabled\n");
+#endif
+#if defined(SIMD256_SVE_FAST)
+    printf("NEON2: SVE partial/stream fast path compiled (VL=%u bits)\n",
+           (unsigned)(svcntb() * 8));
 #endif
 #if defined(SIMD256_ARCH_AVX2)
     CHECK(avx2 == 1, "AVX2 backend requires runtime AVX2");
@@ -1040,6 +1091,7 @@ int main(int argc, char** argv)
     }
 #endif
 
+    test2_layout();
     test2_load_store();
     test2_set1();
     test2_partial();

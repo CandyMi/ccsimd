@@ -23,7 +23,11 @@ code.
 | `simd256_v64i_4` / `simd256_v64u_4` | i64 / u64 | 4 |
 | `simd256_v64f_4` | f64 | 4 |
 
-All types are 32 bytes; `static_assert` / `_Static_assert` enforces this.
+All types are 32 bytes and 32-byte aligned; `static_assert` /
+`_Static_assert` enforces `sizeof == 32`, `_Alignof == 32` and the lane
+count.  On GCC/Clang the public typedefs also carry `may_alias`, so a
+`simd256_v*` pointer may be used to read or write any object; MSVC has no
+equivalent typedef attribute, but its `__m256i` is already 32-byte aligned.
 
 ## Load / store
 
@@ -126,6 +130,11 @@ without AVX2.
 
 * **No scalar fallback.** `ccsimd2.h` is a compile error on scalar, x86
   without AVX2, and ARMv7.
+* **Type layout and aliasing.** Every `simd256_v*` is 32 bytes and
+  32-byte aligned; `sizeof`, `_Alignof` and the lane count are checked at
+  compile time.  GCC/Clang builds mark the public typedefs `may_alias`, so a
+  `simd256_v*` pointer may access an object of any type.  Prefer
+  `simd256_load_*` / `simd256_store_*` over dereferencing a cast pointer.
 * **Partial loads never read past `p[n-1]`; partial stores never write past
   `p[n-1]`.** `n` is an element count and is clamped to the lane count.
   Missing elements are zero-filled.  The half split is 16/16 for u8, 8/8 for
@@ -204,8 +213,11 @@ MSVC x64 uses `/arch:AVX2`.  `ccsimd2.h` includes `ccsimd.h`; the 128-bit
 layer remains the reference for the per-half semantics.
 
 On AArch64, `-march=armv8.2-a+dotprod+i8mm` enables the optional `sad_u8`
-and `maddubs_u8` fast paths.  Without those features the baseline NEON2
-implementations are used; the public API and results are unchanged.
+and `maddubs_u8` fast paths.  `-march=armv8.5-a+sve2` additionally enables
+the SVE partial load/store and streaming-store fast paths; they are used
+only when the runtime vector length is at least 256 bits (`svcntb() >= 32`)
+and fall back to NEON2 on VL=128 hardware.  The public types, ABI and
+results are unchanged.  Define `SIMD256_NO_SVE` to compile them out.
 
 ## Tests
 
@@ -220,3 +232,7 @@ It covers load/store, set1, partial/guard-page, aligned/stream, the arithmetic
 and bitwise operators, shifts, compare/select, shuffle/unpack, mixed-sign
 operators, movemask and hsum.  `--no-bench` skips the micro-benchmarks.
 `tools/check_api2.sh` compares the AVX2 and NEON2 `simd256_` symbol sets.
+
+`ci-arm64.yml` builds `test2` with `-march=armv8.5-a+sve2` and runs it under
+qemu with `-cpu max,sve-max-vq=2` (VL=256, SVE path) and `sve-max-vq=1`
+(VL=128, NEON2 fallback).  qemu timings are not a performance gate.

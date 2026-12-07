@@ -109,3 +109,143 @@ select/cmp，而不是这两个布局算子。
 建议路线：保持 NEON2 为默认 256-bit 后端；新增独立的
 `SIMD256_ARCH_SVE2` 实验后端（fixed-length 256 类型），先覆盖第 5 节
 的首批算子；在真实 ARMv9 SVE2 硬件上验证后，再决定是否进入稳定 API。
+
+## 7. 后续补充路径（计划）
+
+本节是在 P0/P1（32 字节对齐 + `may_alias` + 全类型布局断言）落地后的
+补充路线。结论不变：NEON2 是默认 AArch64 后端，SVE2 只作为可选的
+实验/加速路径，不替换现有 `simd256_*` 契约。
+
+### 7.1 已完成的可行性实测
+
+用 Clang 14（`--target=aarch64-none-elf`）验证：
+
+| 项目 | 结果 |
+|---|---|
+| `arm_sve_vector_bits(256)` + `aligned(32)` | `sizeof == 32`、`_Alignof == 32`，可作 struct 成员/数组 |
+| 按值传参 ABI | `z0`/`z1` + `.variant_pcs`（SVE PCS），与 NEON2 的 `v0-v3` 不同 |
+| 编译选项 | `-march=armv9-a+sve2`（或 `armv8.5-a+sve2`）+ `-msve-vector-bits=256` |
+| 宏门禁 | `__ARM_FEATURE_SVE2`、`__ARM_FEATURE_SVE_BITS == 256` |
+| NEON2 struct ↔ SVE 向量 | `-O2` 仍需栈中转（`stp q0,q1,[sp]` / `ld1b z0,[x8]`） |
+
+结论：
+
+- fixed-length SVE 可以满足“32 字节、32 字节对齐”的类型契约；
+- 但它带来独立的 ABI 和整个 TU 的 `-msve-vector-bits=256` 约束；
+- 在现有 NEON2 struct 上做逐算子 SVE fast path，每次转换都有栈往返，
+  不适合 lane-wise 算子。
+
+### 7.2 三条路线
+
+| 路线 | 做法 | 优点 | 缺点 | 建议 |
+|---|---|---|---|---|
+| A. NEON2 内 SVE2 fast path | 保持 `struct{lo,hi}`，只替换少数算子 | 类型/ABI/API 不变，风险最低 | 每次转换有栈往返，收益有限 | 先做试点 |
+| B. 独立 `SIMD256_ARCH_SVE2` | `simd256_v*` = `arm_sve_vector_bits(256)` + `aligned(32)` | 全 SVE 实现、无转换成本 | SVE PCS ABI、`-msve-vector-bits=256`、硬件少 | 作为验证后端 |
+| C. 独立 scalable API | `svuint8_t` 等 scalable 类型 + `svwhilelt` | VL 自适应、可处理任意长度 | 不承诺 32B，不能与 `simd256_*` 混用 | 长期，不着急 |
+
+推荐先 A 后 B，C 只在明确需要 VL 自适应时再做。
+
+### 7.3 分阶段计划
+
+**Phase 0（构建/类型门禁）**
+
+- 在 `ccsimd2.h` 增加 `SIMD256_ARCH_SVE2` 分支的编译门禁（见 7.4）；
+- 新增 compile-only CI job：`-march=armv8.5-a+sve2 -msve-vector-bits=256`；
+- 不改变默认构建。
+
+**Phase 1（首批算子）**
+
+- partial load/store：`svld1`/`svst1` + `svwhilelt_b8`；
+- stream store：`svstnt1`；
+- hsum：`svaddv_*`（浮点顺序要与现有契约一致）；
+- mulhi_u16：SVE2 `svmulh_u16`；
+- madd_i16：SVE2 widening multiply-add；
+- select/cmp：`svcmp*` + `svsel`（`select` 仍是符号位语义）；
+- add/sub/bitwise/shifts：基础映射。
+
+验收：`test2.c` 差分 + guard-page + ASan/UBSan。
+
+**Phase 2（布局敏感算子）**
+
+- `shuffle_u8`、`packus_i16`、`movemask_u8`：先写原型量指令数；
+- 保持 per-128-lane 语义，SVE 需要额外 permute/mask；
+- 没有明确收益就不纳入。
+
+**Phase 3（运行时派发）**
+
+- 双 TU + 函数指针表，`getauxval(AT_HWCAP2) & HWCAP2_SVE2`；
+- 不能在同一个 TU 里用 `#if __ARM_FEATURE_SVE2` 直接替换实现：SVE2
+  指令在旧 CPU 上会 SIGILL；
+- Windows ARM64 / macOS 没有 SVE，继续 NEON2。
+
+**Phase 4（性能与稳定化）**
+
+- 在真实 ARMv9 SVE2 硬件上测“每 32B 指令数 + SVE2 vs NEON2 吞吐”；
+- qemu 只做正确性，不做性能门槛；
+- 有明确收益后再进入稳定 API，并更新 `API2.md` / 设计文档 / README。
+
+### 7.4 编译门禁
+
+```c
+#if defined(SIMD256_ARCH_SVE2)
+#  if !defined(__ARM_FEATURE_SVE2)
+#    error "SIMD256 SVE2 backend requires -march=...+sve2"
+#  endif
+#  if !defined(__ARM_FEATURE_SVE_BITS) || __ARM_FEATURE_SVE_BITS != 256
+#    error "SIMD256 fixed-length SVE2 backend requires -msve-vector-bits=256"
+#  endif
+#endif
+```
+
+### 7.5 运行时检测
+
+```c
+#if defined(__linux__)
+#  include <sys/auxv.h>
+#  include <asm/hwcap.h>   /* HWCAP2_SVE2 */
+static inline int simd256_runtime_has_sve2(void)
+{
+    return (getauxval(AT_HWCAP2) & HWCAP2_SVE2) != 0;
+}
+#else
+static inline int simd256_runtime_has_sve2(void) { return 0; }
+#endif
+```
+
+FreeBSD 用 `elf_aux_info(AT_HWCAP2)`；Windows/macOS 不提供 SVE。
+
+### 7.6 风险清单
+
+- **ABI 混用**：SVE PCS（z 寄存器）与 NEON2（v0-v3）不兼容，不能跨 TU
+  混用 `simd256_v*`；
+- **VL 变化**：fixed-length 256 在 VL=128 的 CPU 上 legalize 成两条
+  128-bit 操作；SVE PCS 按值传参只传当前 VL 位；
+- **转换成本**：路线 A 的每次 struct↔SVE 转换有栈往返；
+- **硬件覆盖**：Apple silicon 和 Windows ARM64 没有 SVE；SVE2 主要在
+  ARMv9 服务器/移动；
+- **CI**：qemu 只验证正确性；性能必须上真实硬件；
+- **维护**：第三套后端会让每个算子三份实现，先只做 Phase 1 的子集。
+
+### 7.7 验收标准
+
+- `tools/check_api2.sh` 扩展为比较 AVX2 / NEON2 / SVE2，或新增
+  `tools/check_api2_sve.sh`；
+- `test2.c` 在 SVE2 后端 `--no-bench` 全过，guard-page 与 ASan/UBSan 通过；
+- per-128-lane 算子语义与 NEON2 一致；
+- 同架构 SVE2 vs NEON2 有可复现的收益，才进入稳定 API；
+- 文档（`API2.md`、`docs/ccsimd2-design.md`、README）同步。
+
+### 7.8 路线 A 试点状态（已实现）
+
+P2 选择路线 A，已在 `ccsimd2.h` 落地：
+
+- partial load/store（u8/u16/i32/f32）和 stream store
+  （u8/i8/u16/i16/i32/f32）在 `__ARM_FEATURE_SVE` 下启用；
+- 运行时 `svcntb() >= 32` 才走 SVE，VL=128 回退 NEON2；
+- 公开类型仍为 `struct{lo,hi}`，ABI/布局不变；
+- `SIMD256_NO_SVE` 可关闭；
+- CI：`-march=armv8.5-a+sve2` 构建，qemu `sve-max-vq=2` 与
+  `sve-max-vq=1` 两次运行；
+- 尚未纳入：hsum、mulhi、madd_i16、select/cmp、shuffle/packus/movemask。
+  这些需要先量指令数；在现有 struct 类型下，逐算子转换的栈往返可能抵消
+  SVE 的收益。

@@ -67,19 +67,34 @@ simd256_v64f_4   /* f64 × 4  */
 底层表示：
 
 - AVX2：全部整数类型为 `__m256i`，f32 为 `__m256`，f64 为 `__m256d`。
-- NEON2：每种元素类型一个自定义 struct：
+- NEON2：每种元素类型一个自定义 struct，显式标注 32 字节对齐：
 
   ```c
-  typedef struct { uint8x16_t lo, hi; } simd256_v8u_32;
-  typedef struct { int32x4_t  lo, hi; } simd256_v32i_8;
-  typedef struct { float32x4_t lo, hi; } simd256_v32f_8;
+  typedef struct { uint8x16_t lo, hi; }
+      __attribute__((aligned(32), may_alias)) simd256_v8u_32;
+  typedef struct { int32x4_t lo, hi; }
+      __attribute__((aligned(32), may_alias)) simd256_v32i_8;
+  typedef struct { float32x4_t lo, hi; }
+      __attribute__((aligned(32), may_alias)) simd256_v32f_8;
   /* ... */
   ```
 
   骨架阶段**不依赖** `uint8x16x2_t` / `vld1q_*_x2`，以规避 MSVC ARM64
   对 `x2` 类型的兼容风险。Phase 2 再评估 `vld1q_*_x2` 的单指令优化。
 
-所有类型通过 `static_assert` / `_Static_assert` 检查 `sizeof == 32`。
+所有类型通过 `static_assert` / `_Static_assert` 检查：
+
+- `sizeof == 32`；
+- `_Alignof == 32`（NEON2 的 struct 若不加 `aligned(32)` 只有 16 字节对齐，
+  数组元素与 `*_aligned` / stream store 的 32 字节契约会在 AArch64 上失配）；
+- `sizeof / sizeof(element) == 对应 lane 数`；
+- AVX2 下公开类型仍是 `__m256i` / `__m256` / `__m256d`（`__builtin_types_compatible_p`）。
+
+公开 typedef 在 GCC/Clang 上带 `may_alias`。GCC 的 `__m256i` 本身已带该属性，
+Clang 的 `__m256i` 不带，因此在 typedef 上统一写出；这样 `simd256_v*` 指针可以
+访问任意对象。MSVC 没有等价的 typedef 属性，但其 `__m256i` 已 32 字节对齐。
+代价是编译器对该类型的 TBAA 会更保守；库内部的 load/store 仍应优先使用
+`simd256_load_*` / `simd256_store_*`。
 
 ## 4. 家族范围
 
@@ -237,13 +252,28 @@ Phase 1 不提供 256-bit lane access；下面的说明用于后续阶段。
 - 与 `test` 的 128-bit Release 输出对比，计算同架构 speedup。
 - 不为 qemu 设置性能门槛。
 
+### 7.5 SVE fast path（路线 A）
+
+`ccsimd2.h` 在 NEON2 后端上提供可选的 SVE 快路径，只覆盖
+转换成本可以摊薄的算子：
+
+- 编译期：`__ARM_FEATURE_SVE` 且未定义 `SIMD256_NO_SVE`；
+- 运行期：`svcntb() >= 32`（VL >= 256 位）才走 SVE，VL=128 回退 NEON2；
+- 公开类型仍是 `struct{lo,hi}`，ABI/布局不变；
+- 覆盖范围：partial load/store（u8/u16/i32/f32）与 stream store
+  （u8/i8/u16/i16/i32/f32），其余算子保持 NEON2；
+- partial 访问用 `svwhilelt` 精确限制元素数，零填充与“不越界”契约不变；
+- stream store 用 `svstnt1`，仍要求调用者保证 32 字节对齐；
+- 测试：`ci-arm64.yml` 用 `-march=armv8.5-a+sve2` 构建，qemu
+  `sve-max-vq=2`（走 SVE）与 `sve-max-vq=1`（回退 NEON2）各跑一次。
+
 ## 8. 构建与 CI
 
 | 文件 | 改动 |
 |---|---|
 | `premake5.lua` | 新增 `test2` project，`targetname "ccsimd-test2"`；只给 `test2` 加 `-mavx2` / `/arch:AVX2`；只在 `x86_64` 和 `ARM64` 配置构建；`scalar` / `x86` 排除 |
 | `ci-x86_64.yml` | 新增 `test2` 运行（Release/Debug/ASan）；runner 需支持 AVX2 |
-| `ci-arm64.yml` | `qemu-aarch64 -cpu max` 运行 `test2 --no-bench`；bench 仅 artifact |
+| `ci-arm64.yml` | `qemu-aarch64 -cpu max` 运行 `test2 --no-bench`；bench 仅 artifact；`-march=armv8.5-a+sve2` 构建并在 `sve-max-vq=2` / `sve-max-vq=1` 下验证 SVE 与 NEON 回退 |
 | `ci-arm64.yml` api-consistency | 新增 `sh tools/check_api2.sh` |
 | `tools/check_api2.sh` | 编译 x86 `-mavx2` + NEON 交叉；比较 `simd256_` 函数/宏；无交叉编译器时跳过 NEON |
 | `API2.md` | 256-bit 完整参考 |

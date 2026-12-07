@@ -53,6 +53,28 @@ jobs:
           else
             qemu-aarch64 -cpu max -L /usr/aarch64-linux-gnu "$exe3" --no-bench
           fi
+      - name: SVE2 fast-path build and run (ARM64)
+        run: |
+          make -C build config=release_arm64 clean
+          make -C build config=release_arm64 CC=aarch64-linux-gnu-gcc \
+               CFLAGS="-Werror -march=armv8.5-a+sve2" LDFLAGS=-static
+          exe=$(find bin -type f -name 'ccsimd-test2' | head -n 1)
+          if command -v qemu-aarch64-static >/dev/null 2>&1; then
+            qemu-aarch64-static -cpu max,sve-max-vq=2 "$exe" --no-bench \
+              | tee "$RUNNER_TEMP/sve2-vl256.txt"
+            qemu-aarch64-static -cpu max,sve-max-vq=1 "$exe" --no-bench \
+              | tee "$RUNNER_TEMP/sve2-vl128.txt"
+          else
+            qemu-aarch64 -cpu max,sve-max-vq=2 -L /usr/aarch64-linux-gnu "$exe" --no-bench \
+              | tee "$RUNNER_TEMP/sve2-vl256.txt"
+            qemu-aarch64 -cpu max,sve-max-vq=1 -L /usr/aarch64-linux-gnu "$exe" --no-bench \
+              | tee "$RUNNER_TEMP/sve2-vl128.txt"
+          fi
+          # VL=256 exercises the SVE path; VL=128 falls back to NEON2.
+          grep -q "SVE partial/stream fast path compiled" "$RUNNER_TEMP/sve2-vl256.txt"
+          grep -q "VL=256 bits" "$RUNNER_TEMP/sve2-vl256.txt"
+          grep -q "SVE partial/stream fast path compiled" "$RUNNER_TEMP/sve2-vl128.txt"
+          grep -q "VL=128 bits" "$RUNNER_TEMP/sve2-vl128.txt"
       - name: Upload ARM64 benchmark output
         uses: actions/upload-artifact@v4
         with:
