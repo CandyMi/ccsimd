@@ -13,6 +13,13 @@
 #include <time.h>
 #include "ccsimd.h"
 
+/* MSVC's C11 mode has incomplete _Alignas support; use its own specifier. */
+#if defined(_MSC_VER)
+#define TEST_ALIGN16 __declspec(align(16))
+#else
+#define TEST_ALIGN16 _Alignas(16)
+#endif
+
 /* ============================================================
  * Monotonic clock
  * ============================================================ */
@@ -51,14 +58,21 @@ static float    rnd_f32(void){ return (float)((int32_t)rng_next()) / 65536.0f; }
  * Scalar reference implementations
  * ============================================================ */
 static void ref_add_u8 (const uint8_t *a, const uint8_t *b, uint8_t *o) { int i; for(i=0;i<16;i++) o[i]=(uint8_t)(a[i]+b[i]); }
+static void ref_add_i8 (const int8_t  *a, const int8_t  *b, int8_t  *o) { int i; for(i=0;i<16;i++) o[i]=(int8_t)((uint8_t)a[i]+(uint8_t)b[i]); }
 static void ref_add_u16(const uint16_t *a, const uint16_t *b, uint16_t *o){ int i; for(i=0;i<8;i++)  o[i]=(uint16_t)(a[i]+b[i]); }
 static void ref_add_i32(const int32_t *a, const int32_t *b, int32_t *o)   { int i; for(i=0;i<4;i++)  o[i]=(int32_t)((uint32_t)a[i]+(uint32_t)b[i]); }
 static void ref_add_f32(const float *a, const float *b, float *o)         { int i; for(i=0;i<4;i++)  o[i]=a[i]+b[i]; }
-static void ref_mul_u16(const uint16_t *a, const uint16_t *b, uint16_t *o){ int i; for(i=0;i<8;i++)  o[i]=(uint16_t)(a[i]*b[i]); }
+static void ref_mul_u16(const uint16_t *a, const uint16_t *b, uint16_t *o){ int i; for(i=0;i<8;i++)  o[i]=(uint16_t)((uint32_t)a[i]*(uint32_t)b[i]); }
+static void ref_mul_i16(const int16_t *a, const int16_t *b, int16_t *o)   { int i; for(i=0;i<8;i++)  o[i]=(int16_t)((uint32_t)(uint16_t)a[i]*(uint32_t)(uint16_t)b[i]); }
 static void ref_mul_i32(const int32_t *a, const int32_t *b, int32_t *o)   { int i; for(i=0;i<4;i++)  o[i]=(int32_t)((uint32_t)a[i]*(uint32_t)b[i]); }
 static void ref_mul_f32(const float *a, const float *b, float *o)         { int i; for(i=0;i<4;i++)  o[i]=a[i]*b[i]; }
 static void ref_shuffle_u8(const uint8_t *a, const uint8_t *m, uint8_t *o) { int i; for(i=0;i<16;i++) o[i]=(m[i]&0x80)?0:a[m[i]&0x0F]; }
 static uint32_t ref_movemask_u8(const uint8_t *v) { uint32_t r=0; int i; for(i=0;i<16;i++) if(v[i]&0x80) r|=(1u<<i); return r; }
+static void ref_select_u8 (const uint8_t  *m, const uint8_t  *a, const uint8_t  *b, uint8_t  *o){ int i; for(i=0;i<16;i++) o[i]=(m[i]&0x80)?a[i]:b[i]; }
+static void ref_select_u16(const uint16_t *m, const uint16_t *a, const uint16_t *b, uint16_t *o){ int i; for(i=0;i<8;i++)  o[i]=(m[i]&0x8000)?a[i]:b[i]; }
+static void ref_select_i32(const int32_t  *m, const int32_t  *a, const int32_t  *b, int32_t  *o){ int i; for(i=0;i<4;i++)  o[i]=(m[i]<0)?a[i]:b[i]; }
+
+static uint32_t f32_bits(float f) { uint32_t u; memcpy(&u, &f, sizeof u); return u; }
 
 /* ============================================================
  * Test helpers
@@ -94,17 +108,22 @@ static void test_load_store(void) {
 
 static void test_add(void) {
     uint8_t  u8a[16], u8b[16], u8s[16], u8r[16];
+    int8_t   i8a[16], i8b[16], i8s[16], i8r[16];
     uint16_t u16a[8], u16b[8], u16s[8], u16r[8];
     int32_t  i32a[4], i32b[4], i32s[4], i32r[4];
     float    f32a[4], f32b[4], f32s[4], f32r[4];
     int i;
-    for (i = 0; i < 16; i++) { u8a[i]= rnd_u8();  u8b[i]= rnd_u8();  }
+    for (i = 0; i < 16; i++) { u8a[i]= rnd_u8();  u8b[i]= rnd_u8();
+                               i8a[i]=(int8_t)rnd_u8(); i8b[i]=(int8_t)rnd_u8(); }
     for (i = 0; i < 8;  i++) { u16a[i]=rnd_u16(); u16b[i]=rnd_u16(); }
     for (i = 0; i < 4;  i++) { i32a[i]=rnd_i32(); i32b[i]=rnd_i32(); }
     for (i = 0; i < 4;  i++) { f32a[i]=rnd_f32(); f32b[i]=rnd_f32(); }
 
     simd_store_u8 (u8s,  simd_add_u8 (simd_load_u8 (u8a),  simd_load_u8 (u8b)));
     ref_add_u8 (u8a, u8b, u8r); CHECK_MEM(u8s, u8r, 16, "add_u8");
+
+    simd_store_i8 (i8s,  simd_add_i8 (simd_load_i8 (i8a),  simd_load_i8 (i8b)));
+    ref_add_i8 (i8a, i8b, i8r); CHECK_MEM(i8s, i8r, 16, "add_i8");
 
     simd_store_u16(u16s, simd_add_u16(simd_load_u16(u16a), simd_load_u16(u16b)));
     ref_add_u16(u16a, u16b, u16r); CHECK_MEM(u16s, u16r, 16, "add_u16");
@@ -118,15 +137,20 @@ static void test_add(void) {
 
 static void test_mul(void) {
     uint16_t u16a[8], u16b[8], u16s[8], u16r[8];
+    int16_t  i16a[8], i16b[8], i16s[8], i16r[8];
     int32_t  i32a[4], i32b[4], i32s[4], i32r[4];
     float    f32a[4], f32b[4], f32s[4], f32r[4];
     int i;
-    for (i = 0; i < 8;  i++) { u16a[i]=rnd_u16(); u16b[i]=rnd_u16(); }
+    for (i = 0; i < 8;  i++) { u16a[i]=rnd_u16(); u16b[i]=rnd_u16();
+                               i16a[i]=(int16_t)rnd_u16(); i16b[i]=(int16_t)rnd_u16(); }
     for (i = 0; i < 4;  i++) { i32a[i]=rnd_i32(); i32b[i]=rnd_i32(); }
     for (i = 0; i < 4;  i++) { f32a[i]=rnd_f32(); f32b[i]=rnd_f32(); }
 
     simd_store_u16(u16s, simd_mul_u16(simd_load_u16(u16a), simd_load_u16(u16b)));
     ref_mul_u16(u16a, u16b, u16r); CHECK_MEM(u16s, u16r, 16, "mul_u16");
+
+    simd_store_i16(i16s, simd_mul_i16(simd_load_i16(i16a), simd_load_i16(i16b)));
+    ref_mul_i16(i16a, i16b, i16r); CHECK_MEM(i16s, i16r, 16, "mul_i16");
 
     simd_store_i32(i32s, simd_mul_i32(simd_load_i32(i32a), simd_load_i32(i32b)));
     ref_mul_i32(i32a, i32b, i32r); CHECK_MEM(i32s, i32r, 16, "mul_i32");
@@ -154,6 +178,82 @@ static void test_cmp_select(void) {
     CHECK_MEM(i32s, i32r, 16, "select_i32");
 }
 
+/* Compare masks of every element width, including non-equality lanes. */
+static void test_cmp_masks(void) {
+    uint8_t  a8[16], b8[16], o8[16];
+    uint16_t a16[8], b16[8], o16[8];
+    int8_t   ai8[16], bi8[16], oi8[16];
+    int16_t  ai16[8], bi16[8], oi16[8];
+    int i;
+
+    for (i = 0; i < 16; i++) {
+        a8[i]  = (uint8_t)(i * 7 + 1);
+        b8[i]  = (uint8_t)((i % 3 == 0) ? a8[i] : rnd_u8());
+        ai8[i] = (int8_t)a8[i];
+        bi8[i] = (int8_t)b8[i];
+    }
+    for (i = 0; i < 8; i++) {
+        a16[i]  = (uint16_t)(i * 1111 + 3);
+        b16[i]  = (uint16_t)((i % 3 == 0) ? a16[i] : rnd_u16());
+        ai16[i] = (int16_t)a16[i];
+        bi16[i] = (int16_t)b16[i];
+    }
+
+    simd_store_u8 (o8,  simd_cmp_eq_u8 (simd_load_u8 (a8),  simd_load_u8 (b8)));
+    simd_store_i8 (oi8, simd_cmp_eq_i8 (simd_load_i8 (ai8), simd_load_i8 (bi8)));
+    simd_store_u16(o16, simd_cmp_eq_u16(simd_load_u16(a16), simd_load_u16(b16)));
+    simd_store_i16(oi16, simd_cmp_eq_i16(simd_load_i16(ai16), simd_load_i16(bi16)));
+    for (i = 0; i < 16; i++) {
+        CHECK(o8[i]  == (a8[i]  == b8[i]  ? 0xFF : 0x00), "cmp_eq_u8 mask");
+        CHECK(oi8[i] == (ai8[i] == bi8[i] ? -1   : 0),    "cmp_eq_i8 mask");
+    }
+    for (i = 0; i < 8; i++) {
+        CHECK(o16[i]  == (a16[i]  == b16[i]  ? 0xFFFF : 0x0000), "cmp_eq_u16 mask");
+        CHECK(oi16[i] == (ai16[i] == bi16[i] ? -1     : 0),      "cmp_eq_i16 mask");
+    }
+}
+
+/* Select must key off the element sign bit, not bit 7 of each byte. */
+static void test_select_masks(void) {
+    uint8_t  m8[16], a8[16], b8[16], o8[16],  r8[16];
+    uint16_t m16[8], a16[8], b16[8], o16[8], r16[8];
+    int32_t  m32[4], a32[4], b32[4], o32[4], r32[4];
+    int i, pass;
+
+    for (pass = 0; pass < 2; pass++) {
+        for (i = 0; i < 16; i++) {
+            a8[i] = (uint8_t)(0x10 + i);
+            b8[i] = (uint8_t)(0xA0 + i);
+            /* sign bit set on even lanes; low bits deliberately noisy */
+            m8[i] = pass ? (uint8_t)((i & 1) ? 0x7F : (0x80 | i))
+                         : (uint8_t)((i & 1) ? 0 : 0x80);
+        }
+        simd_store_u8(o8, simd_select_u8(simd_load_u8(m8), simd_load_u8(a8), simd_load_u8(b8)));
+        ref_select_u8(m8, a8, b8, r8);
+        CHECK_MEM(o8, r8, 16, "select_u8 element mask");
+
+        for (i = 0; i < 8; i++) {
+            a16[i] = (uint16_t)(0x1111 + i);
+            b16[i] = (uint16_t)(0x2222 + i);
+            m16[i] = pass ? (uint16_t)((i & 1) ? 0x7FFF : (0x8000 | i))
+                          : (uint16_t)((i & 1) ? 0 : 0x8000);
+        }
+        simd_store_u16(o16, simd_select_u16(simd_load_u16(m16), simd_load_u16(a16), simd_load_u16(b16)));
+        ref_select_u16(m16, a16, b16, r16);
+        CHECK_MEM(o16, r16, 16, "select_u16 element mask");
+
+        for (i = 0; i < 4; i++) {
+            a32[i] = 0x11111111;
+            b32[i] = 0x22222222;
+            m32[i] = pass ? (int32_t)((i & 1) ? 0x7FFFFFFF : (int32_t)0x80000000u)
+                          : (int32_t)((i & 1) ? 0 : (int32_t)0x80000000u);
+        }
+        simd_store_i32(o32, simd_select_i32(simd_load_i32(m32), simd_load_i32(a32), simd_load_i32(b32)));
+        ref_select_i32(m32, a32, b32, r32);
+        CHECK_MEM(o32, r32, 16, "select_i32 element mask");
+    }
+}
+
 static void test_shuffle(void) {
     uint8_t a[16], mask[16], out[16], expect[16];
     int i;
@@ -176,6 +276,14 @@ static void test_shuffle(void) {
     simd_store_u8(out, simd_shuffle_u8(simd_load_u8(a), simd_load_u8(mask)));
     for (i = 0; i < 16; i++) expect[i] = a[7];
     CHECK_MEM(out, expect, 16, "shuffle broadcast");
+
+    /* random masks: exercises index 0x00-0xFF including the zeroing bit */
+    for (int n = 0; n < 64; n++) {
+        for (i = 0; i < 16; i++) mask[i] = rnd_u8();
+        simd_store_u8(out, simd_shuffle_u8(simd_load_u8(a), simd_load_u8(mask)));
+        ref_shuffle_u8(a, mask, expect);
+        CHECK_MEM(out, expect, 16, "shuffle random mask");
+    }
 }
 
 static void test_movemask(void) {
@@ -194,11 +302,11 @@ static void test_movemask(void) {
 }
 
 /* ============================================================
- * [NEW] Tests for the extended load/store API
+ * Tests for the extended load/store API
  * ============================================================ */
 static void test_aligned(void) {
-    /* x86 aligned load/store 要求 16 字节对齐；用 union 保证 */
-    union { uint8_t  u8[16]; uint16_t u16[8]; int32_t i32[4]; float f32[4]; }
+    /* x86 aligned load/store requires 16-byte alignment. */
+    TEST_ALIGN16 union { uint8_t  u8[16]; uint16_t u16[8]; int32_t i32[4]; float f32[4]; }
         in, out;
     int i;
 
@@ -248,19 +356,18 @@ static void test_partial(void) {
         for (k = 0; k < 16; k++) u8_in[k] = rnd_u8();
         memset(u8_out, 0xEE, 16);
         simd_v8u_16 v = simd_load_u8_partial(u8_in, n);
-        /* 校验：前 n 个元素与输入一致，其余为 0 */
         {
             uint8_t check[16];
             simd_store_u8(check, v);
-            for (k = 0; k < n; k++)      CHECK(check[k]==u8_in[k], "partial u8 load [0..n)");
-            for (k = n; k < 16; k++)     CHECK(check[k]==0,        "partial u8 load [n..16) zero");
+            for (k = 0; k < n; k++)  CHECK(check[k]==u8_in[k], "partial u8 load [0..n)");
+            for (k = n; k < 16; k++) CHECK(check[k]==0,         "partial u8 load [n..16) zero");
         }
         simd_store_u8_partial(u8_out, v, n);
-        for (k = 0; k < n; k++) CHECK(u8_out[k]==u8_in[k], "partial u8 store [0..n)");
-        for (k = n; k < 16; k++) CHECK(u8_out[k]==0xEE,   "partial u8 store [n..16) untouched");
+        for (k = 0; k < n; k++)  CHECK(u8_out[k]==u8_in[k], "partial u8 store [0..n)");
+        for (k = n; k < 16; k++) CHECK(u8_out[k]==0xEE,     "partial u8 store [n..16) untouched");
     }
 
-    /* u16 */
+    /* u16: memset 填的是字节，所以 uint16 元素值是 0xEEEE */
     for (n = 0; n <= 8; n++) {
         for (k = 0; k < 8; k++) u16_in[k] = rnd_u16();
         memset(u16_out, 0xEE, sizeof u16_out);
@@ -273,10 +380,11 @@ static void test_partial(void) {
         }
         simd_store_u16_partial(u16_out, v, n);
         for (k = 0; k < n; k++) CHECK(u16_out[k]==u16_in[k], "partial u16 store [0..n)");
-        for (k = n; k < 8; k++) CHECK(u16_out[k]==0xEE,      "partial u16 store [n..8) untouched");
+        /* 修复：memset 0xEE 后，uint16 元素是 0xEEEE，而非 0xEE */
+        for (k = n; k < 8; k++) CHECK(u16_out[k]==0xEEEEu,   "partial u16 store [n..8) untouched");
     }
 
-    /* i32 */
+    /* i32: memset 0xEE 后，int32 元素是 0xEEEEEEEE（有符号） */
     for (n = 0; n <= 4; n++) {
         for (k = 0; k < 4; k++) i32_in[k] = rnd_i32();
         memset(i32_out, 0xEE, sizeof i32_out);
@@ -289,27 +397,88 @@ static void test_partial(void) {
         }
         simd_store_i32_partial(i32_out, v, n);
         for (k = 0; k < n; k++) CHECK(i32_out[k]==i32_in[k], "partial i32 store [0..n)");
-        for (k = n; k < 4; k++) CHECK(i32_out[k]==0xEE,      "partial i32 store [n..4) untouched");
+        /* 修复：memset 0xEE 后，int32 元素是 0xEEEEEEEE（有符号，即 -286331154） */
+        for (k = n; k < 4; k++) CHECK(i32_out[k]==(int32_t)0xEEEEEEEEu, "partial i32 store [n..4) untouched");
     }
 
     /* f32 */
     for (n = 0; n <= 4; n++) {
         for (k = 0; k < 4; k++) f32_in[k] = rnd_f32();
+        memset(f32_out, 0xEE, sizeof f32_out);
         simd_v32f_4 v = simd_load_f32_partial(f32_in, n);
         {
             float check[4];
             simd_store_f32(check, v);
             for (k = 0; k < n; k++)  CHECK(check[k]==f32_in[k], "partial f32 load [0..n)");
-            for (k = n; k < 4; k++) CHECK(check[k]==0.0f,       "partial f32 load [n..4) zero");
+            for (k = n; k < 4; k++) CHECK(check[k]==0.0f,      "partial f32 load [n..4) zero");
         }
         simd_store_f32_partial(f32_out, v, n);
         for (k = 0; k < n; k++) CHECK(f32_out[k]==f32_in[k], "partial f32 store [0..n)");
+        {
+            const uint8_t *tail = (const uint8_t*)f32_out + n * sizeof(float);
+            size_t b, nbytes = (4 - n) * sizeof(float);
+            for (b = 0; b < nbytes; b++) CHECK(tail[b]==0xEE, "partial f32 store [n..4) untouched");
+        }
     }
+}
+
+/* Partial loads must not read beyond p[n-1]: run this under ASan/valgrind. */
+static void test_partial_short_buffer(void) {
+    uint8_t *p = (uint8_t*)malloc(9);
+    uint8_t out[16];
+    int i;
+    if (!p) { CHECK(0, "malloc(9)"); return; }
+    for (i = 0; i < 9; i++) p[i] = (uint8_t)(i + 1);
+    simd_store_u8(out, simd_load_u8_partial(p, 9));
+    for (i = 0; i < 9; i++)  CHECK(out[i] == p[i], "short buffer partial [0..n)");
+    for (i = 9; i < 16; i++) CHECK(out[i] == 0,    "short buffer partial [n..16) zero");
+    free(p);
+}
+
+/* n > lanes must clamp; `_safe` aliases must behave like the partial loads. */static void test_partial_bounds(void) {
+    uint8_t  in8[16],  out8[16];
+    uint16_t in16[8],  out16[8];
+    int32_t  in32[4],  out32[4];
+    float    in32f[4], out32f[4];
+    size_t k;
+
+    for (k = 0; k < 16; k++) in8[k] = (uint8_t)(0xA0 + k);
+    for (k = 0; k < 8;  k++) in16[k] = (uint16_t)(0xB000 + k);
+    for (k = 0; k < 4;  k++) { in32[k] = (int32_t)(0xC0000000u + k); in32f[k] = (float)k + 0.5f; }
+
+    simd_store_u8(out8, simd_load_u8_partial(in8, 100));
+    CHECK_MEM(in8, out8, 16, "partial u8 clamps n > 16");
+    simd_store_u16(out16, simd_load_u16_partial(in16, 100));
+    CHECK_MEM(in16, out16, 16, "partial u16 clamps n > 8");
+    simd_store_i32(out32, simd_load_i32_partial(in32, 100));
+    CHECK_MEM(in32, out32, 16, "partial i32 clamps n > 4");
+    simd_store_f32(out32f, simd_load_f32_partial(in32f, 100));
+    CHECK_MEM(in32f, out32f, 16, "partial f32 clamps n > 4");
+
+    memset(out8, 0, 16);
+    simd_store_u8(out8, simd_load_u8_partial_safe(in8, 7));
+    for (k = 0; k < 7;  k++) CHECK(out8[k]==in8[k], "safe u8 load [0..n)");
+    for (k = 7; k < 16; k++) CHECK(out8[k]==0,      "safe u8 load [n..16) zero");
+
+    memset(out16, 0, 16);
+    simd_store_u16(out16, simd_load_u16_partial_safe(in16, 3));
+    for (k = 0; k < 3; k++) CHECK(out16[k]==in16[k], "safe u16 load [0..n)");
+    for (k = 3; k < 8; k++) CHECK(out16[k]==0,       "safe u16 load [n..8) zero");
+
+    memset(out32, 0, 16);
+    simd_store_i32(out32, simd_load_i32_partial_safe(in32, 2));
+    for (k = 0; k < 2; k++) CHECK(out32[k]==in32[k], "safe i32 load [0..n)");
+    for (k = 2; k < 4; k++) CHECK(out32[k]==0,       "safe i32 load [n..4) zero");
+
+    memset(out32f, 0, 16);
+    simd_store_f32(out32f, simd_load_f32_partial_safe(in32f, 1));
+    CHECK(out32f[0]==in32f[0], "safe f32 load [0]");
+    for (k = 1; k < 4; k++) CHECK(out32f[k]==0.0f, "safe f32 load [1..4) zero");
 }
 
 static void test_stream(void) {
     /* 只验证语义正确性；非临时存储的性能收益需用真实 bench 观察 */
-    union { uint8_t u8[16]; uint16_t u16[8]; int32_t i32[4]; float f32[4]; }
+    TEST_ALIGN16 union { uint8_t u8[16]; uint16_t u16[8]; int32_t i32[4]; float f32[4]; }
         in, out;
     int i;
 
@@ -319,14 +488,17 @@ static void test_stream(void) {
     for (i = 0; i < 4;  i++) in.f32[i] = rnd_f32();
 
     memset(&out, 0, sizeof out);
-    simd_store_u8_stream (out.u8,  simd_load_u8 (in.u8));  CHECK_MEM(in.u8,  out.u8,  16, "stream u8");
+    simd_store_u8_stream (out.u8,  simd_load_u8 (in.u8));  simd_stream_fence();
+    CHECK_MEM(in.u8,  out.u8,  16, "stream u8");
     memset(&out, 0, sizeof out);
-    simd_store_u16_stream(out.u16, simd_load_u16(in.u16)); CHECK_MEM(in.u16, out.u16, 16, "stream u16");
+    simd_store_u16_stream(out.u16, simd_load_u16(in.u16)); simd_stream_fence();
+    CHECK_MEM(in.u16, out.u16, 16, "stream u16");
     memset(&out, 0, sizeof out);
-    simd_store_i32_stream(out.i32, simd_load_i32(in.i32)); CHECK_MEM(in.i32, out.i32, 16, "stream i32");
+    simd_store_i32_stream(out.i32, simd_load_i32(in.i32)); simd_stream_fence();
+    CHECK_MEM(in.i32, out.i32, 16, "stream i32");
     memset(&out, 0, sizeof out);
-    simd_store_f32_stream(out.f32, simd_load_f32(in.f32)); CHECK_MEM(in.f32, out.f32, 16, "stream f32");
-    simd_stream_fence();
+    simd_store_f32_stream(out.f32, simd_load_f32(in.f32)); simd_stream_fence();
+    CHECK_MEM(in.f32, out.f32, 16, "stream f32");
 }
 
 static void test_lane(void) {
@@ -341,11 +513,12 @@ static void test_lane(void) {
     for (i = 0; i < 4;  i++) i32_in[i] = rnd_i32();
     for (i = 0; i < 4;  i++) f32_in[i] = rnd_f32();
 
+    /* 循环变量 i 不是编译期常量，必须用 _var 函数版本 */
     {
         simd_v8u_16 v = simd_load_u8(u8_in);
         for (i = 0; i < 16; i++)
-            CHECK(simd_get_u8(v, i) == u8_in[i], "get_u8 lane");
-        v = simd_set_lane_u8(v, 5, 0x5A);
+            CHECK(simd_get_u8_var(v, i) == u8_in[i], "get_u8 lane");
+        v = simd_set_lane_u8_var(v, 5, 0x5A);
         u8_in[5] = 0x5A;
         simd_store_u8(u8_out, v);
         CHECK_MEM(u8_in, u8_out, 16, "set_lane_u8");
@@ -353,8 +526,8 @@ static void test_lane(void) {
     {
         simd_v16u_8 v = simd_load_u16(u16_in);
         for (i = 0; i < 8; i++)
-            CHECK(simd_get_u16(v, i) == u16_in[i], "get_u16 lane");
-        v = simd_set_lane_u16(v, 3, 0xBEEF);
+            CHECK(simd_get_u16_var(v, i) == u16_in[i], "get_u16 lane");
+        v = simd_set_lane_u16_var(v, 3, 0xBEEF);
         u16_in[3] = 0xBEEF;
         simd_store_u16(u16_out, v);
         CHECK_MEM(u16_in, u16_out, 16, "set_lane_u16");
@@ -362,8 +535,8 @@ static void test_lane(void) {
     {
         simd_v32i_4 v = simd_load_i32(i32_in);
         for (i = 0; i < 4; i++)
-            CHECK(simd_get_i32(v, i) == i32_in[i], "get_i32 lane");
-        v = simd_set_lane_i32(v, 2, -777);
+            CHECK(simd_get_i32_var(v, i) == i32_in[i], "get_i32 lane");
+        v = simd_set_lane_i32_var(v, 2, -777);
         i32_in[2] = -777;
         simd_store_i32(i32_out, v);
         CHECK_MEM(i32_in, i32_out, 16, "set_lane_i32");
@@ -371,12 +544,258 @@ static void test_lane(void) {
     {
         simd_v32f_4 v = simd_load_f32(f32_in);
         for (i = 0; i < 4; i++)
-            CHECK(simd_get_f32(v, i) == f32_in[i], "get_f32 lane");
-        v = simd_set_lane_f32(v, 1, 42.5f);
+            CHECK(simd_get_f32_var(v, i) == f32_in[i], "get_f32 lane");
+        v = simd_set_lane_f32_var(v, 1, 42.5f);
         f32_in[1] = 42.5f;
         simd_store_f32(f32_out, v);
         CHECK_MEM(f32_in, f32_out, 16, "set_lane_f32");
     }
+}
+
+/* ============================================================
+ * Extended operator tests
+ * ============================================================ */
+static void test_sub(void) {
+    uint8_t  a8[16], b8[16], o8[16];
+    int8_t   ai8[16], bi8[16], oi8[16];
+    uint16_t a16[8], b16[8], o16[8];
+    int16_t  ai16[8], bi16[8], oi16[8];
+    int32_t  a32[4], b32[4], o32[4];
+    float    af32[4], bf32[4], of32[4];
+    int i;
+
+    for (i = 0; i < 16; i++) { a8[i]=rnd_u8(); b8[i]=rnd_u8();
+                               ai8[i]=(int8_t)rnd_u8(); bi8[i]=(int8_t)rnd_u8(); }
+    for (i = 0; i < 8;  i++) { a16[i]=rnd_u16(); b16[i]=rnd_u16();
+                               ai16[i]=(int16_t)rnd_u16(); bi16[i]=(int16_t)rnd_u16(); }
+    for (i = 0; i < 4;  i++) { a32[i]=rnd_i32(); b32[i]=rnd_i32();
+                               af32[i]=rnd_f32(); bf32[i]=rnd_f32(); }
+
+    simd_store_u8 (o8,   simd_sub_u8 (simd_load_u8 (a8),   simd_load_u8 (b8)));
+    simd_store_i8 (oi8,  simd_sub_i8 (simd_load_i8 (ai8),  simd_load_i8 (bi8)));
+    simd_store_u16(o16,  simd_sub_u16(simd_load_u16(a16),  simd_load_u16(b16)));
+    simd_store_i16(oi16, simd_sub_i16(simd_load_i16(ai16), simd_load_i16(bi16)));
+    simd_store_i32(o32,  simd_sub_i32(simd_load_i32(a32),  simd_load_i32(b32)));
+    simd_store_f32(of32, simd_sub_f32(simd_load_f32(af32), simd_load_f32(bf32)));
+
+    for (i = 0; i < 16; i++) {
+        CHECK(o8[i]  == (uint8_t)(a8[i] - b8[i]), "sub_u8");
+        CHECK(oi8[i] == (int8_t)((uint8_t)ai8[i] - (uint8_t)bi8[i]), "sub_i8");
+    }
+    for (i = 0; i < 8; i++) {
+        CHECK(o16[i]  == (uint16_t)(a16[i] - b16[i]), "sub_u16");
+        CHECK(oi16[i] == (int16_t)((uint16_t)ai16[i] - (uint16_t)bi16[i]), "sub_i16");
+    }
+    for (i = 0; i < 4; i++) {
+        CHECK(o32[i]  == (int32_t)((uint32_t)a32[i] - (uint32_t)b32[i]), "sub_i32");
+        CHECK(of32[i] == af32[i] - bf32[i], "sub_f32");
+    }
+}
+
+static void test_bitwise(void) {
+    uint8_t a[16], b[16], o[16];
+    int i;
+    for (i = 0; i < 16; i++) { a[i] = rnd_u8(); b[i] = rnd_u8(); }
+
+    simd_store_u8(o, simd_and_u8(simd_load_u8(a), simd_load_u8(b)));
+    for (i = 0; i < 16; i++) CHECK(o[i] == (uint8_t)(a[i] & b[i]), "and_u8");
+
+    simd_store_u8(o, simd_or_u8(simd_load_u8(a), simd_load_u8(b)));
+    for (i = 0; i < 16; i++) CHECK(o[i] == (uint8_t)(a[i] | b[i]), "or_u8");
+
+    simd_store_u8(o, simd_xor_u8(simd_load_u8(a), simd_load_u8(b)));
+    for (i = 0; i < 16; i++) CHECK(o[i] == (uint8_t)(a[i] ^ b[i]), "xor_u8");
+
+    simd_store_u8(o, simd_andnot_u8(simd_load_u8(a), simd_load_u8(b)));
+    for (i = 0; i < 16; i++) CHECK(o[i] == (uint8_t)(a[i] & (uint8_t)~b[i]), "andnot_u8");
+
+    simd_store_u8(o, simd_not_u8(simd_load_u8(a)));
+    for (i = 0; i < 16; i++) CHECK(o[i] == (uint8_t)~a[i], "not_u8");
+}
+
+static void test_minmax(void) {
+    uint8_t  a8[16], b8[16], o8[16];
+    int8_t   ai8[16], bi8[16], oi8[16];
+    uint16_t a16[8], b16[8], o16[8];
+    int16_t  ai16[8], bi16[8], oi16[8];
+    int32_t  a32[4], b32[4], o32[4];
+    int i;
+
+    for (i = 0; i < 16; i++) {
+        a8[i]  = (uint8_t)((i & 1) ? rnd_u8() : 0x00 + i);
+        b8[i]  = (uint8_t)((i & 2) ? rnd_u8() : 0xFF - i);
+        ai8[i] = (int8_t)a8[i];
+        bi8[i] = (int8_t)b8[i];
+    }
+    for (i = 0; i < 8; i++) {
+        a16[i]  = (uint16_t)((i & 1) ? rnd_u16() : 0x8000 + i);
+        b16[i]  = (uint16_t)((i & 2) ? rnd_u16() : 0x7FFF - i);
+        ai16[i] = (int16_t)a16[i];
+        bi16[i] = (int16_t)b16[i];
+    }
+    for (i = 0; i < 4; i++) { a32[i] = rnd_i32(); b32[i] = rnd_i32(); }
+
+    simd_store_u8 (o8,   simd_min_u8 (simd_load_u8 (a8),  simd_load_u8 (b8)));
+    for (i = 0; i < 16; i++) CHECK(o8[i] == (a8[i] < b8[i] ? a8[i] : b8[i]), "min_u8");
+    simd_store_u8 (o8,   simd_max_u8 (simd_load_u8 (a8),  simd_load_u8 (b8)));
+    for (i = 0; i < 16; i++) CHECK(o8[i] == (a8[i] > b8[i] ? a8[i] : b8[i]), "max_u8");
+
+    simd_store_i8 (oi8,  simd_min_i8 (simd_load_i8 (ai8), simd_load_i8 (bi8)));
+    for (i = 0; i < 16; i++) CHECK(oi8[i] == (ai8[i] < bi8[i] ? ai8[i] : bi8[i]), "min_i8");
+    simd_store_i8 (oi8,  simd_max_i8 (simd_load_i8 (ai8), simd_load_i8 (bi8)));
+    for (i = 0; i < 16; i++) CHECK(oi8[i] == (ai8[i] > bi8[i] ? ai8[i] : bi8[i]), "max_i8");
+
+    simd_store_u16(o16,  simd_min_u16(simd_load_u16(a16), simd_load_u16(b16)));
+    for (i = 0; i < 8; i++) CHECK(o16[i] == (a16[i] < b16[i] ? a16[i] : b16[i]), "min_u16");
+    simd_store_u16(o16,  simd_max_u16(simd_load_u16(a16), simd_load_u16(b16)));
+    for (i = 0; i < 8; i++) CHECK(o16[i] == (a16[i] > b16[i] ? a16[i] : b16[i]), "max_u16");
+
+    simd_store_i16(oi16, simd_min_i16(simd_load_i16(ai16), simd_load_i16(bi16)));
+    for (i = 0; i < 8; i++) CHECK(oi16[i] == (ai16[i] < bi16[i] ? ai16[i] : bi16[i]), "min_i16");
+    simd_store_i16(oi16, simd_max_i16(simd_load_i16(ai16), simd_load_i16(bi16)));
+    for (i = 0; i < 8; i++) CHECK(oi16[i] == (ai16[i] > bi16[i] ? ai16[i] : bi16[i]), "max_i16");
+
+    simd_store_i32(o32,  simd_min_i32(simd_load_i32(a32), simd_load_i32(b32)));
+    for (i = 0; i < 4; i++) CHECK(o32[i] == (a32[i] < b32[i] ? a32[i] : b32[i]), "min_i32");
+    simd_store_i32(o32,  simd_max_i32(simd_load_i32(a32), simd_load_i32(b32)));
+    for (i = 0; i < 4; i++) CHECK(o32[i] == (a32[i] > b32[i] ? a32[i] : b32[i]), "max_i32");
+}
+
+static void test_saturating(void) {
+    uint8_t  a8[16], b8[16], o8[16];
+    int8_t   ai8[16], bi8[16], oi8[16];
+    uint16_t a16[8], b16[8], o16[8];
+    int16_t  ai16[8], bi16[8], oi16[8];
+    int i;
+
+    for (i = 0; i < 16; i++) {
+        a8[i] = rnd_u8(); b8[i] = rnd_u8();
+        ai8[i] = (int8_t)rnd_u8(); bi8[i] = (int8_t)rnd_u8();
+    }
+    for (i = 0; i < 8; i++) {
+        a16[i] = rnd_u16(); b16[i] = rnd_u16();
+        ai16[i] = (int16_t)rnd_u16(); bi16[i] = (int16_t)rnd_u16();
+    }
+    /* boundary lanes */
+    a8[0] = 0xFF; b8[0] = 0x01;  a8[1] = 0x00; b8[1] = 0x01;
+    a8[2] = 0x80; b8[2] = 0x80;  a8[3] = 0x7F; b8[3] = 0x7F;
+    ai8[0] = 127; bi8[0] = 1;  ai8[1] = -128; bi8[1] = 1;
+    ai8[2] = -100; bi8[2] = 100;  ai8[3] = -128; bi8[3] = -1;
+    a16[0] = 0xFFFF; b16[0] = 1;  a16[1] = 0; b16[1] = 1;
+    ai16[0] = 32767; bi16[0] = 1; ai16[1] = -32768; bi16[1] = 1;
+    ai16[2] = -20000; bi16[2] = 20000; ai16[3] = -32768; bi16[3] = -1;
+
+    simd_store_u8(o8, simd_adds_u8(simd_load_u8(a8), simd_load_u8(b8)));
+    for (i = 0; i < 16; i++) { unsigned s=(unsigned)a8[i]+(unsigned)b8[i]; CHECK(o8[i]==(uint8_t)(s>255u?255u:s), "adds_u8"); }
+    simd_store_u8(o8, simd_subs_u8(simd_load_u8(a8), simd_load_u8(b8)));
+    for (i = 0; i < 16; i++) CHECK(o8[i]==(uint8_t)(a8[i]>b8[i]?(a8[i]-b8[i]):0), "subs_u8");
+
+    simd_store_i8(oi8, simd_adds_i8(simd_load_i8(ai8), simd_load_i8(bi8)));
+    for (i = 0; i < 16; i++) { int s=(int)ai8[i]+(int)bi8[i]; CHECK(oi8[i]==(int8_t)(s>127?127:(s<-128?-128:s)), "adds_i8"); }
+    simd_store_i8(oi8, simd_subs_i8(simd_load_i8(ai8), simd_load_i8(bi8)));
+    for (i = 0; i < 16; i++) { int s=(int)ai8[i]-(int)bi8[i]; CHECK(oi8[i]==(int8_t)(s>127?127:(s<-128?-128:s)), "subs_i8"); }
+
+    simd_store_u16(o16, simd_adds_u16(simd_load_u16(a16), simd_load_u16(b16)));
+    for (i = 0; i < 8; i++) { uint32_t s=(uint32_t)a16[i]+(uint32_t)b16[i]; CHECK(o16[i]==(uint16_t)(s>65535u?65535u:s), "adds_u16"); }
+    simd_store_u16(o16, simd_subs_u16(simd_load_u16(a16), simd_load_u16(b16)));
+    for (i = 0; i < 8; i++) CHECK(o16[i]==(uint16_t)(a16[i]>b16[i]?(a16[i]-b16[i]):0), "subs_u16");
+
+    simd_store_i16(oi16, simd_adds_i16(simd_load_i16(ai16), simd_load_i16(bi16)));
+    for (i = 0; i < 8; i++) { int s=(int)ai16[i]+(int)bi16[i]; CHECK(oi16[i]==(int16_t)(s>32767?32767:(s<-32768?-32768:s)), "adds_i16"); }
+    simd_store_i16(oi16, simd_subs_i16(simd_load_i16(ai16), simd_load_i16(bi16)));
+    for (i = 0; i < 8; i++) { int s=(int)ai16[i]-(int)bi16[i]; CHECK(oi16[i]==(int16_t)(s>32767?32767:(s<-32768?-32768:s)), "subs_i16"); }
+}
+
+static void test_abs(void) {
+    int8_t  a8[16],  o8[16];
+    int16_t a16[8],  o16[8];
+    int32_t a32[4],  o32[4];
+    int i;
+
+    for (i = 0; i < 16; i++) a8[i]  = (int8_t)rnd_u8();
+    for (i = 0; i < 8;  i++) a16[i] = (int16_t)rnd_u16();
+    for (i = 0; i < 4;  i++) a32[i] = rnd_i32();
+    a8[0] = -128; a8[1] = 127; a8[2] = 0; a8[3] = -1;
+    a16[0] = -32768; a16[1] = 32767; a16[2] = 0; a16[3] = -1;
+    a32[0] = INT32_MIN; a32[1] = INT32_MAX; a32[2] = 0; a32[3] = -1;
+
+    simd_store_i8(o8, simd_abs_i8(simd_load_i8(a8)));
+    for (i = 0; i < 16; i++) {
+        uint8_t u = (uint8_t)a8[i];
+        CHECK(o8[i] == (int8_t)(a8[i] < 0 ? (uint8_t)(0u - u) : u), "abs_i8");
+    }
+    simd_store_i16(o16, simd_abs_i16(simd_load_i16(a16)));
+    for (i = 0; i < 8; i++) {
+        uint16_t u = (uint16_t)a16[i];
+        CHECK(o16[i] == (int16_t)(a16[i] < 0 ? (uint16_t)(0u - u) : u), "abs_i16");
+    }
+    simd_store_i32(o32, simd_abs_i32(simd_load_i32(a32)));
+    for (i = 0; i < 4; i++) {
+        uint32_t u = (uint32_t)a32[i];
+        CHECK(o32[i] == (int32_t)(a32[i] < 0 ? (uint32_t)(0u - u) : u), "abs_i32");
+    }
+}
+
+#define CHECK_SHIFT(N) do { \
+    int k; \
+    simd_store_u16(o16, simd_shl_u16(simd_load_u16(a16), (N))); \
+    for (k = 0; k < 8; k++) CHECK(o16[k] == (uint16_t)((uint32_t)a16[k] << (N)), "shl_u16"); \
+    simd_store_u16(o16, simd_shr_u16(simd_load_u16(a16), (N))); \
+    for (k = 0; k < 8; k++) CHECK(o16[k] == (uint16_t)(a16[k] >> (N)), "shr_u16"); \
+    simd_store_i16(oi16, simd_shl_i16(simd_load_i16(ai16), (N))); \
+    for (k = 0; k < 8; k++) CHECK(oi16[k] == (int16_t)(uint16_t)((uint32_t)(uint16_t)ai16[k] << (N)), "shl_i16"); \
+    simd_store_i16(oi16, simd_srl_i16(simd_load_i16(ai16), (N))); \
+    for (k = 0; k < 8; k++) CHECK(oi16[k] == (int16_t)((uint16_t)ai16[k] >> (N)), "srl_i16"); \
+    simd_store_i16(oi16, simd_sra_i16(simd_load_i16(ai16), (N))); \
+    for (k = 0; k < 8; k++) CHECK(oi16[k] == (int16_t)(ai16[k] >> (N)), "sra_i16"); \
+    simd_store_i32(o32, simd_shl_i32(simd_load_i32(a32), (N))); \
+    for (k = 0; k < 4; k++) CHECK(o32[k] == (int32_t)((uint32_t)a32[k] << (N)), "shl_i32"); \
+    simd_store_i32(o32, simd_srl_i32(simd_load_i32(a32), (N))); \
+    for (k = 0; k < 4; k++) CHECK(o32[k] == (int32_t)((uint32_t)a32[k] >> (N)), "srl_i32"); \
+    simd_store_i32(o32, simd_sra_i32(simd_load_i32(a32), (N))); \
+    for (k = 0; k < 4; k++) CHECK(o32[k] == (a32[k] >> (N)), "sra_i32"); \
+} while (0)
+
+static void test_shift(void) {
+    uint16_t a16[8], o16[8];
+    int16_t  ai16[8], oi16[8];
+    int32_t  a32[4], o32[4];
+    int i;
+
+    for (i = 0; i < 8; i++) { a16[i] = rnd_u16(); ai16[i] = (int16_t)rnd_u16(); }
+    for (i = 0; i < 4; i++) a32[i] = rnd_i32();
+
+    CHECK_SHIFT(0);
+    CHECK_SHIFT(1);
+    CHECK_SHIFT(3);
+    CHECK_SHIFT(7);
+    CHECK_SHIFT(15);
+}
+#undef CHECK_SHIFT
+
+static void test_hsum(void) {
+    int32_t a[4] = { 1, -2, INT32_MAX, INT32_MAX };
+    float   f[4] = { 1.5f, -2.25f, 3.0f, 4.75f };
+    uint32_t s = 0;
+    int i;
+
+    for (i = 0; i < 4; i++) s += (uint32_t)a[i];
+    CHECK(simd_hsum_i32(simd_load_i32(a)) == (int32_t)s, "hsum_i32 wraps");
+    CHECK(simd_hsum_f32(simd_load_f32(f)) == 7.0f, "hsum_f32");
+}
+
+static void test_runtime_detect(void) {
+    int sse  = simd_runtime_has_sse41();
+    int neon = simd_runtime_has_neon();
+
+    CHECK(sse == 0 || sse == 1, "runtime sse41 is boolean");
+    CHECK(neon == 0 || neon == 1, "runtime neon is boolean");
+#if defined(SIMD_ARCH_X86)
+    CHECK(sse == 1, "SSE4.1 backend requires runtime SSE4.1");
+#endif
+#if defined(SIMD_ARCH_NEON)
+    CHECK(neon == 1, "NEON backend requires NEON");
+#endif
 }
 
 /* ============================================================
@@ -398,7 +817,7 @@ static bench_result make_result(const char *name, double ns, double vecs, double
 
 static bench_result bench_add_u8(void) {
     uint8_t a[BENCH_NVEC][16], b[BENCH_NVEC][16];
-    simd_v8u_16 acc; int i, it; double t0, t1, ns;
+    simd_v8u_16 acc; int i; unsigned long long it; double t0, t1, ns;
     for (i = 0; i < BENCH_NVEC; i++) {
         int j; for (j = 0; j < 16; j++) { a[i][j] = rnd_u8(); b[i][j] = rnd_u8(); }
     }
@@ -420,7 +839,7 @@ static bench_result bench_add_u8(void) {
 
 static bench_result bench_mul_u16(void) {
     uint16_t a[BENCH_NVEC][8], b[BENCH_NVEC][8];
-    simd_v16u_8 acc; int i, it; double t0, t1, ns;
+    simd_v16u_8 acc; int i; unsigned long long it; double t0, t1, ns;
     for (i = 0; i < BENCH_NVEC; i++) {
         int j; for (j = 0; j < 8; j++) { a[i][j] = rnd_u16(); b[i][j] = rnd_u16(); }
     }
@@ -440,7 +859,7 @@ static bench_result bench_mul_u16(void) {
 
 static bench_result bench_add_f32(void) {
     float a[BENCH_NVEC][4], b[BENCH_NVEC][4];
-    simd_v32f_4 acc; int i, it; double t0, t1, ns;
+    simd_v32f_4 acc; int i; unsigned long long it; double t0, t1, ns;
     for (i = 0; i < BENCH_NVEC; i++) {
         int j; for (j = 0; j < 4; j++) { a[i][j] = rnd_f32(); b[i][j] = rnd_f32(); }
     }
@@ -450,7 +869,7 @@ static bench_result bench_add_f32(void) {
         for (i = 0; i < BENCH_NVEC; i++)
             acc = simd_add_f32(acc, simd_load_f32(b[i]));
     t1 = now_ns();
-    simd_store_f32(a[0], acc); g_sink = (uint32_t)a[0][0];
+    simd_store_f32(a[0], acc); g_sink = f32_bits(a[0][0]);
     ns = t1 - t0;
     return make_result("add_f32", ns,
         (double)BENCH_ITERS*BENCH_NVEC,
@@ -459,7 +878,7 @@ static bench_result bench_add_f32(void) {
 
 static bench_result bench_shuffle_u8(void) {
     uint8_t a[BENCH_NVEC][16], m[BENCH_NVEC][16];
-    simd_v8u_16 acc; int i, it; double t0, t1, ns;
+    simd_v8u_16 acc; int i; unsigned long long it; double t0, t1, ns;
     for (i = 0; i < BENCH_NVEC; i++) {
         int j; for (j = 0; j < 16; j++) { a[i][j] = rnd_u8(); m[i][j] = rnd_u8(); }
     }
@@ -479,7 +898,7 @@ static bench_result bench_shuffle_u8(void) {
 static bench_result bench_movemask_u8(void) {
     uint8_t a[BENCH_NVEC][16];
     simd_v8u_16 acc; uint32_t sum = 0;
-    int i, it; double t0, t1, ns;
+    int i; unsigned long long it; double t0, t1, ns;
     for (i = 0; i < BENCH_NVEC; i++) {
         int j; for (j = 0; j < 16; j++) a[i][j] = rnd_u8();
     }
@@ -501,7 +920,7 @@ static bench_result bench_movemask_u8(void) {
 /* 新增加载接口 bench: partial load */
 static bench_result bench_partial_load_u8(void) {
     uint8_t a[BENCH_NVEC][16];
-    simd_v8u_16 acc; int i, it; double t0, t1, ns;
+    simd_v8u_16 acc; int i; unsigned long long it; double t0, t1, ns;
     for (i = 0; i < BENCH_NVEC; i++) {
         int j; for (j = 0; j < 16; j++) a[i][j] = rnd_u8();
     }
@@ -522,7 +941,7 @@ static bench_result bench_partial_load_u8(void) {
 static bench_result bench_aligned_load_u8(void) {
     static uint8_t a[BENCH_NVEC][16] __attribute__((aligned(16)));
     static uint8_t b[BENCH_NVEC][16] __attribute__((aligned(16)));
-    simd_v8u_16 acc; int i, it; double t0, t1, ns;
+    simd_v8u_16 acc; int i; unsigned long long it; double t0, t1, ns;
     for (i = 0; i < BENCH_NVEC; i++) {
         int j; for (j = 0; j < 16; j++) { a[i][j] = rnd_u8(); b[i][j] = rnd_u8(); }
     }
@@ -540,6 +959,105 @@ static bench_result bench_aligned_load_u8(void) {
     return make_result("add_u8_aligned", ns,
         (double)BENCH_ITERS*BENCH_NVEC*2.0,
         (double)BENCH_ITERS*BENCH_NVEC*2.0*16.0);
+}
+
+static bench_result bench_sub_u8(void) {
+    uint8_t a[BENCH_NVEC][16], b[BENCH_NVEC][16];
+    simd_v8u_16 acc; int i; unsigned long long it; double t0, t1, ns;
+    for (i = 0; i < BENCH_NVEC; i++) {
+        int j; for (j = 0; j < 16; j++) { a[i][j] = rnd_u8(); b[i][j] = rnd_u8(); }
+    }
+    acc = simd_load_u8(a[0]);
+    t0 = now_ns();
+    for (it = 0; it < BENCH_ITERS; it++) {
+        for (i = 0; i < BENCH_NVEC; i++) {
+            acc = simd_sub_u8(acc, simd_load_u8(b[i]));
+            acc = simd_add_u8(acc, simd_load_u8(a[i]));
+        }
+    }
+    t1 = now_ns();
+    simd_store_u8(a[0], acc); g_sink = a[0][0];
+    ns = t1 - t0;
+    return make_result("sub_u8", ns,
+        (double)BENCH_ITERS*BENCH_NVEC*2.0,
+        (double)BENCH_ITERS*BENCH_NVEC*2.0*16.0);
+}
+
+static bench_result bench_minmax_u8(void) {
+    uint8_t a[BENCH_NVEC][16], b[BENCH_NVEC][16];
+    simd_v8u_16 acc; int i; unsigned long long it; double t0, t1, ns;
+    for (i = 0; i < BENCH_NVEC; i++) {
+        int j; for (j = 0; j < 16; j++) { a[i][j] = rnd_u8(); b[i][j] = rnd_u8(); }
+    }
+    acc = simd_load_u8(a[0]);
+    t0 = now_ns();
+    for (it = 0; it < BENCH_ITERS; it++)
+        for (i = 0; i < BENCH_NVEC; i++)
+            acc = simd_min_u8(acc, simd_max_u8(simd_load_u8(a[i]), simd_load_u8(b[i])));
+    t1 = now_ns();
+    simd_store_u8(a[0], acc); g_sink = a[0][0];
+    ns = t1 - t0;
+    return make_result("minmax_u8", ns,
+        (double)BENCH_ITERS*BENCH_NVEC,
+        (double)BENCH_ITERS*BENCH_NVEC*16.0);
+}
+
+static bench_result bench_bitwise_u8(void) {
+    uint8_t a[BENCH_NVEC][16], b[BENCH_NVEC][16];
+    simd_v8u_16 acc; int i; unsigned long long it; double t0, t1, ns;
+    for (i = 0; i < BENCH_NVEC; i++) {
+        int j; for (j = 0; j < 16; j++) { a[i][j] = rnd_u8(); b[i][j] = rnd_u8(); }
+    }
+    acc = simd_load_u8(a[0]);
+    t0 = now_ns();
+    for (it = 0; it < BENCH_ITERS; it++)
+        for (i = 0; i < BENCH_NVEC; i++) {
+            acc = simd_and_u8(acc, simd_load_u8(a[i]));
+            acc = simd_or_u8 (acc, simd_load_u8(b[i]));
+        }
+    t1 = now_ns();
+    simd_store_u8(a[0], acc); g_sink = a[0][0];
+    ns = t1 - t0;
+    return make_result("bitwise_u8", ns,
+        (double)BENCH_ITERS*BENCH_NVEC*2.0,
+        (double)BENCH_ITERS*BENCH_NVEC*2.0*16.0);
+}
+
+static bench_result bench_satadd_u8(void) {
+    uint8_t a[BENCH_NVEC][16];
+    simd_v8u_16 acc; int i; unsigned long long it; double t0, t1, ns;
+    for (i = 0; i < BENCH_NVEC; i++) {
+        int j; for (j = 0; j < 16; j++) a[i][j] = (uint8_t)(j * 3);
+    }
+    acc = simd_set1_u8(1);
+    t0 = now_ns();
+    for (it = 0; it < BENCH_ITERS; it++)
+        for (i = 0; i < BENCH_NVEC; i++)
+            acc = simd_adds_u8(acc, simd_load_u8(a[i]));
+    t1 = now_ns();
+    simd_store_u8(a[0], acc); g_sink = a[0][0];
+    ns = t1 - t0;
+    return make_result("satadd_u8", ns,
+        (double)BENCH_ITERS*BENCH_NVEC,
+        (double)BENCH_ITERS*BENCH_NVEC*16.0);
+}
+
+static bench_result bench_hsum_i32(void) {
+    int32_t a[BENCH_NVEC][4];
+    uint32_t sum = 0; int i; unsigned long long it; double t0, t1, ns;
+    for (i = 0; i < BENCH_NVEC; i++) {
+        int j; for (j = 0; j < 4; j++) a[i][j] = (int32_t)rnd_i32();
+    }
+    t0 = now_ns();
+    for (it = 0; it < BENCH_ITERS; it++)
+        for (i = 0; i < BENCH_NVEC; i++)
+            sum += (uint32_t)simd_hsum_i32(simd_load_i32(a[i]));
+    t1 = now_ns();
+    g_sink = sum;
+    ns = t1 - t0;
+    return make_result("hsum_i32", ns,
+        (double)BENCH_ITERS*BENCH_NVEC,
+        (double)BENCH_ITERS*BENCH_NVEC*4.0);
 }
 
 static bench_result run_bench(bench_result (*fn)(void)) {
@@ -560,21 +1078,33 @@ static bench_result run_bench(bench_result (*fn)(void)) {
  * ============================================================ */
 int main(void) {
     int i;
-    bench_result results[7];
+    bench_result results[12];
     printf("ccsimd.h correctness tests\n");
     printf("--------------------------\n");
     test_load_store();
     test_add();
     test_mul();
+    test_sub();
     test_cmp_select();
+    test_cmp_masks();
+    test_select_masks();
+    test_bitwise();
+    test_minmax();
+    test_saturating();
+    test_abs();
+    test_shift();
+    test_hsum();
     test_shuffle();
     test_movemask();
-    /* [NEW] extended load/store */
+    /* extended load/store */
     test_aligned();
     test_set1();
     test_partial();
+    test_partial_short_buffer();
+    test_partial_bounds();
     test_stream();
     test_lane();
+    test_runtime_detect();
 
     if (g_fail == 0) printf("Correctness: ALL TESTS PASSED\n\n");
     else             printf("Correctness: %d TEST(S) FAILED\n\n", g_fail);
@@ -584,17 +1114,22 @@ int main(void) {
     printf("Note: no CPU pinning, no frequency scaling control. Numbers are\n");
     printf("order-of-magnitude indicators, not cycle-accurate measurements.\n\n");
 
-    results[0] = run_bench(bench_add_u8);
-    results[1] = run_bench(bench_mul_u16);
-    results[2] = run_bench(bench_add_f32);
-    results[3] = run_bench(bench_shuffle_u8);
-    results[4] = run_bench(bench_movemask_u8);
-    results[5] = run_bench(bench_partial_load_u8);
-    results[6] = run_bench(bench_aligned_load_u8);
+    results[0]  = run_bench(bench_add_u8);
+    results[1]  = run_bench(bench_sub_u8);
+    results[2]  = run_bench(bench_mul_u16);
+    results[3]  = run_bench(bench_minmax_u8);
+    results[4]  = run_bench(bench_bitwise_u8);
+    results[5]  = run_bench(bench_satadd_u8);
+    results[6]  = run_bench(bench_add_f32);
+    results[7]  = run_bench(bench_hsum_i32);
+    results[8]  = run_bench(bench_shuffle_u8);
+    results[9]  = run_bench(bench_movemask_u8);
+    results[10] = run_bench(bench_partial_load_u8);
+    results[11] = run_bench(bench_aligned_load_u8);
 
     printf("%-20s %14s %14s\n", "operation", "ns/vector", "ns/element");
     printf("%-20s %14s %14s\n", "---------", "---------", "----------");
-    for (i = 0; i < 7; i++) {
+    for (i = 0; i < 12; i++) {
         printf("%-20s %14.3f %14.3f\n",
                results[i].name, results[i].ns_per_vec, results[i].ns_per_elem);
     }
