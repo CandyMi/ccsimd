@@ -92,11 +92,15 @@ jobs:
       - name: Build
         shell: pwsh
         run: |
-          # premake hard-codes v143, but the runner may only ship a newer
-          # toolset.  Drop the element so MSBuild falls back to the installed
-          # DefaultPlatformToolset.
+          # premake hard-codes v143, which newer runners no longer ship.
+          # Substitute the toolset the installed Visual Studio defaults to;
+          # at this point in the project Microsoft.Cpp.Default.props has
+          # already defined DefaultPlatformToolset.
           $proj = "build\test.vcxproj"
-          $lines = Get-Content $proj | Where-Object { $_ -notmatch '<PlatformToolset>' }
+          $lines = Get-Content $proj | ForEach-Object {
+            $_ -replace '<PlatformToolset>v\d+</PlatformToolset>',
+                        '<PlatformToolset>$(DefaultPlatformToolset)</PlatformToolset>'
+          }
           Set-Content $proj $lines
           msbuild build\ccsimd.sln /m /p:Configuration=Release /p:Platform=${{ matrix.platform }}
       - name: Run (x86/x64)
