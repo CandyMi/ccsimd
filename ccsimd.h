@@ -555,7 +555,7 @@ static inline uint64_t simd_priv_lo_u64(__m128i v)
     return (uint64_t)_mm_cvtsi128_si64(v);
 #else
     uint32_t lo = (uint32_t)_mm_cvtsi128_si32(v);
-    uint32_t hi = (uint32_t)_mm_cvtsi128_si32(_mm_unpackhi_epi64(v, v));
+    uint32_t hi = (uint32_t)_mm_cvtsi128_si32(_mm_srli_si128(v, 4));
     return (uint64_t)lo | ((uint64_t)hi << 32);
 #endif
 }
