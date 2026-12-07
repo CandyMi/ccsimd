@@ -70,6 +70,12 @@ else
         buildoptions { "-fsanitize=address,undefined", "-fno-sanitize-recover=all" }
         linkoptions { "-fsanitize=address,undefined" }
 
+    -- GCC's arm_neon.h implements wrapping NEON intrinsics with plain C
+    -- signed arithmetic, so UBSan reports signed overflow inside the
+    -- intrinsic headers.  Keep the other checks (ASan, bounds, alignment).
+    filter { "configurations:Asan", "platforms:ARM64" }
+        buildoptions { "-fno-sanitize=signed-integer-overflow" }
+
     filter { "system:windows", "platforms:x86" }
         buildoptions { "-msse4.1", "-mfpmath=sse" }
     filter { "system:windows", "platforms:x86_64" }
@@ -121,6 +127,12 @@ else
         symbols "On"
         buildoptions { "-fsanitize=address,undefined", "-fno-sanitize-recover=all" }
         linkoptions { "-fsanitize=address,undefined" }
+
+    -- GCC's arm_neon.h implements wrapping NEON intrinsics with plain C
+    -- signed arithmetic, so UBSan reports signed overflow inside the
+    -- intrinsic headers.  Keep the other checks (ASan, bounds, alignment).
+    filter { "configurations:Asan", "platforms:ARM64" }
+        buildoptions { "-fno-sanitize=signed-integer-overflow" }
 
     filter { "configurations:Release or Debug or Asan", "platforms:x86_64" }
         buildoptions { "-mavx2" }
