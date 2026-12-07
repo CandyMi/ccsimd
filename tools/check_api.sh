@@ -30,7 +30,7 @@ build_obj() {
 
 funcs() {
     nm -a "$1" | awk '$2 ~ /^[tT]$/ {print $3}' | sed 's/^_//' |
-        grep '^simd_' | grep -v '^simd_priv_' | LC_ALL=C sort -u
+        grep '^simd_' | grep -v '^simd_priv_' | grep -v '_impl$' | LC_ALL=C sort -u
 }
 
 macros() {
