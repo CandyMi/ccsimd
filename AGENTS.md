@@ -8,11 +8,16 @@ scalar reference backend. C11 and C++17.
 - `ccsimd.h` — the whole library: type typedefs, load/store, arithmetic,
   bitwise, min/max, saturating ops, shifts, compare/select, shuffle/movemask,
   lane access and runtime ISA probes.
-- `test.c` — differential + boundary tests and 12 micro-benchmarks.
+- `test.c` — differential + boundary + guard-page tests and micro-benchmarks.
+  `--no-bench` runs the correctness suite only.
 - `premake5.lua` — build description: Release/Debug/Asan/Scalar ×
   x86/x86_64/ARM64.
-- `.github/workflows/ci.yml` — Linux, Ubuntu ARM64, Windows MSVC/MinGW/clang,
-  FreeBSD and a C++17 header check.
+- `.github/workflows/ci-x86.yml`, `ci-x86_64.yml`, `ci-arm64.yml` — Windows,
+  Linux, FreeBSD and cross-ARM coverage split by architecture; the x86_64
+  workflow also produces lcov coverage, the ARM64 workflow checks API
+  consistency across backends.
+- `tools/check_api.sh` — compares the public function and macro sets of the
+  x86, NEON and scalar backends (needs GCC and the aarch64 cross compiler).
 
 ## Commands
 
