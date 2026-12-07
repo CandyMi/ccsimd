@@ -879,12 +879,15 @@ static inline uint32_t simd_movemask_u8(simd_v8u_16 v)
 #elif defined(SIMD_ARCH_NEON)
 static inline uint32_t simd_movemask_u8(simd_v8u_16 v)
 {
-    /* vshrn_n_u16 only accepts a shift of 1..8, and vget_lane_u8 needs a
-     * constant index, so use a single store and pick bit 7 in scalar code. */
-    uint8_t t[16]; uint32_t r = 0; int i;
-    vst1q_u8(t, v);
-    for (i = 0; i < 16; i++) r |= (uint32_t)(t[i] >> 7) << i;
-    return r;
+    /* Fold each byte's sign bit into one bit, low and high halves in
+     * parallel.  A weighted AND plus vaddv_u8 (AArch64 ADDV) avoids the
+     * store-to-stack round trip of the scalar fallback. */
+    static const uint8_t k_weights[8] = { 1, 2, 4, 8, 16, 32, 64, 128 };
+    uint8x16_t bits = vshrq_n_u8(v, 7);            /* 0 or 1 per byte */
+    uint8x8_t  w    = vld1_u8(k_weights);
+    uint8_t    lo   = vaddv_u8(vand_u8(vget_low_u8(bits),  w));
+    uint8_t    hi   = vaddv_u8(vand_u8(vget_high_u8(bits), w));
+    return (uint32_t)lo | ((uint32_t)hi << 8);
 }
 
 #else
