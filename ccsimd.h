@@ -322,41 +322,61 @@ static inline simd_v32f_4  simd_set1_f32(float    x){ simd_v32f_4 r;  int i; for
  * Partial load/store: n <= lanes. Missing elements are zero-filled.
  * Partial loads never read past p[n-1], so p may point at a short buffer.
  * ============================================================ */
+
+/* Load 1..8 bytes into the low end of a u64.  Fixed-size pieces keep every
+ * load in a register: letting memcpy write a local u64 makes compilers spill
+ * it to the stack and then reload 8/16 bytes, which stalls store forwarding. */
+static inline uint64_t simd_priv_load_bytes(const uint8_t* p, size_t n)
+{
+    uint64_t v = 0;
+    switch (n) {
+    case 8: { uint64_t x; memcpy(&x, p, 8); v = x; break; }
+    case 7: { uint32_t a; uint16_t b; memcpy(&a, p, 4); memcpy(&b, p + 4, 2);
+              v = (uint64_t)a | ((uint64_t)b << 32) | ((uint64_t)p[6] << 48); break; }
+    case 6: { uint32_t a; uint16_t b; memcpy(&a, p, 4); memcpy(&b, p + 4, 2);
+              v = (uint64_t)a | ((uint64_t)b << 32); break; }
+    case 5: { uint32_t a; memcpy(&a, p, 4); v = (uint64_t)a | ((uint64_t)p[4] << 32); break; }
+    case 4: { uint32_t a; memcpy(&a, p, 4); v = a; break; }
+    case 3: { uint16_t a; memcpy(&a, p, 2); v = (uint64_t)a | ((uint64_t)p[2] << 16); break; }
+    case 2: { uint16_t a; memcpy(&a, p, 2); v = a; break; }
+    case 1: v = p[0]; break;
+    default: break;
+    }
+    return v;
+}
+
 #if defined(SIMD_ARCH_X86)
+/* Load 0..15 bytes into the low lanes, zero-filling the rest. */
+static inline __m128i simd_priv_load_bytes_128(const uint8_t* p, size_t n)
+{
+    if (n <= 8)
+        return _mm_cvtsi64_si128((long long)simd_priv_load_bytes(p, n));
+    return _mm_unpacklo_epi64(_mm_loadl_epi64((const __m128i*)p),
+        _mm_cvtsi64_si128((long long)simd_priv_load_bytes(p + 8, n - 8)));
+}
+
 static inline simd_v8u_16 simd_load_u8_partial(const uint8_t* p, size_t n)
 {
-    uint8_t tmp[16] = {0};
     if (n >= 16) return _mm_loadu_si128((const __m128i*)p);
-    if (n == 0)  return _mm_setzero_si128();
-    memcpy(tmp, p, n);
-    return _mm_loadu_si128((const __m128i*)tmp);
+    return simd_priv_load_bytes_128(p, n);
 }
 
 static inline simd_v16u_8 simd_load_u16_partial(const uint16_t* p, size_t n)
 {
-    uint16_t tmp[8] = {0};
     if (n >= 8) return _mm_loadu_si128((const __m128i*)p);
-    if (n == 0) return _mm_setzero_si128();
-    memcpy(tmp, p, n * sizeof *p);
-    return _mm_loadu_si128((const __m128i*)tmp);
+    return simd_priv_load_bytes_128((const uint8_t*)p, n * sizeof *p);
 }
 
 static inline simd_v32i_4 simd_load_i32_partial(const int32_t* p, size_t n)
 {
-    int32_t tmp[4] = {0, 0, 0, 0};
     if (n >= 4) return _mm_loadu_si128((const __m128i*)p);
-    if (n == 0) return _mm_setzero_si128();
-    memcpy(tmp, p, n * sizeof *p);
-    return _mm_loadu_si128((const __m128i*)tmp);
+    return simd_priv_load_bytes_128((const uint8_t*)p, n * sizeof *p);
 }
 
 static inline simd_v32f_4 simd_load_f32_partial(const float* p, size_t n)
 {
-    float tmp[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     if (n >= 4) return _mm_loadu_ps(p);
-    if (n == 0) return _mm_setzero_ps();
-    memcpy(tmp, p, n * sizeof *p);
-    return _mm_loadu_ps(tmp);
+    return _mm_castsi128_ps(simd_priv_load_bytes_128((const uint8_t*)p, n * sizeof *p));
 }
 
 static inline void simd_store_u8_partial(uint8_t* p, simd_v8u_16 v, size_t n)
@@ -397,37 +417,34 @@ static inline void simd_store_f32_partial(float* p, simd_v32f_4 v, size_t n)
 
 #elif defined(SIMD_ARCH_NEON)
 
+static inline uint8x16_t simd_priv_load_bytes_128(const uint8_t* p, size_t n)
+{
+    if (n <= 8)
+        return vcombine_u8(vreinterpret_u8_u64(vdup_n_u64(simd_priv_load_bytes(p, n))),
+                           vdup_n_u8(0));
+    return vcombine_u8(vld1_u8(p),
+        vreinterpret_u8_u64(vdup_n_u64(simd_priv_load_bytes(p + 8, n - 8))));
+}
+
 static inline simd_v8u_16 simd_load_u8_partial(const uint8_t* p, size_t n)
 {
-    uint8_t tmp[16] = {0};
     if (n >= 16) return vld1q_u8(p);
-    if (n == 0)  return vdupq_n_u8(0);
-    memcpy(tmp, p, n);
-    return vld1q_u8(tmp);
+    return simd_priv_load_bytes_128(p, n);
 }
 static inline simd_v16u_8 simd_load_u16_partial(const uint16_t* p, size_t n)
 {
-    uint16_t tmp[8] = {0};
     if (n >= 8) return vld1q_u16(p);
-    if (n == 0) return vdupq_n_u16(0);
-    memcpy(tmp, p, n * sizeof *p);
-    return vld1q_u16(tmp);
+    return vreinterpretq_u16_u8(simd_priv_load_bytes_128((const uint8_t*)p, n * sizeof *p));
 }
 static inline simd_v32i_4 simd_load_i32_partial(const int32_t* p, size_t n)
 {
-    int32_t tmp[4] = {0, 0, 0, 0};
     if (n >= 4) return vld1q_s32(p);
-    if (n == 0) return vdupq_n_s32(0);
-    memcpy(tmp, p, n * sizeof *p);
-    return vld1q_s32(tmp);
+    return vreinterpretq_s32_u8(simd_priv_load_bytes_128((const uint8_t*)p, n * sizeof *p));
 }
 static inline simd_v32f_4 simd_load_f32_partial(const float* p, size_t n)
 {
-    float tmp[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     if (n >= 4) return vld1q_f32(p);
-    if (n == 0) return vdupq_n_f32(0.0f);
-    memcpy(tmp, p, n * sizeof *p);
-    return vld1q_f32(tmp);
+    return vreinterpretq_f32_u8(simd_priv_load_bytes_128((const uint8_t*)p, n * sizeof *p));
 }
 
 static inline void simd_store_u8_partial(uint8_t* p, simd_v8u_16 v, size_t n)
