@@ -885,8 +885,8 @@ static inline uint32_t simd_movemask_u8(simd_v8u_16 v)
     static const uint8_t k_weights[8] = { 1, 2, 4, 8, 16, 32, 64, 128 };
     uint8x16_t bits = vshrq_n_u8(v, 7);            /* 0 or 1 per byte */
     uint8x8_t  w    = vld1_u8(k_weights);
-    uint8_t    lo   = vaddv_u8(vand_u8(vget_low_u8(bits),  w));
-    uint8_t    hi   = vaddv_u8(vand_u8(vget_high_u8(bits), w));
+    uint8_t    lo   = vaddv_u8(vmul_u8(vget_low_u8(bits),  w));
+    uint8_t    hi   = vaddv_u8(vmul_u8(vget_high_u8(bits), w));
     return (uint32_t)lo | ((uint32_t)hi << 8);
 }
 
