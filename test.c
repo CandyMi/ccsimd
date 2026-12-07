@@ -1435,6 +1435,108 @@ BENCH_PARTIAL_U8(8,  "load_partial8_u8")
 BENCH_PARTIAL_U8(9,  "load_partial9_u8")
 BENCH_PARTIAL_U8(15, "load_partial15_u8")
 
+/* Partial-store bench: n stays a literal so the specialised lengths are
+ * visible at the call site, same rule as the partial-load benches above.
+ * The accumulator changes every iteration, so the store cannot be hoisted
+ * out of the loop, and out[] is summed into g_sink so nothing is dead. */
+#define BENCH_PARTIAL_STORE_U8(N, NAME)                                    \
+static bench_result bench_partial_store_u8_##N(void) {                     \
+    uint8_t a[BENCH_NVEC][16], out[BENCH_NVEC][16];                        \
+    simd_v8u_16 acc; uint32_t sink = 0;                                    \
+    int i; unsigned long long it; double t0, t1, ns;                       \
+    for (i = 0; i < BENCH_NVEC; i++) {                                     \
+        int j; for (j = 0; j < 16; j++) { a[i][j] = rnd_u8(); out[i][j] = 0; } \
+    }                                                                      \
+    acc = simd_load_u8(a[0]);                                              \
+    t0 = now_ns();                                                         \
+    for (it = 0; it < BENCH_ITERS; it++)                                   \
+        for (i = 0; i < BENCH_NVEC; i++) {                                 \
+            simd_store_u8_partial(out[i], acc, N);                         \
+            acc = simd_add_u8(acc, simd_load_u8(a[i]));                    \
+        }                                                                  \
+    t1 = now_ns();                                                         \
+    for (i = 0; i < BENCH_NVEC; i++) sink += out[i][0];                    \
+    g_sink = sink;                                                         \
+    ns = t1 - t0;                                                          \
+    return make_result(NAME, ns,                                           \
+        (double)BENCH_ITERS*BENCH_NVEC,                                    \
+        (double)BENCH_ITERS*BENCH_NVEC*(double)(N));                       \
+}
+
+BENCH_PARTIAL_STORE_U8(1,  "store_partial1_u8")
+BENCH_PARTIAL_STORE_U8(4,  "store_partial4_u8")
+BENCH_PARTIAL_STORE_U8(8,  "store_partial8_u8")
+BENCH_PARTIAL_STORE_U8(12, "store_partial12_u8")
+
+static bench_result bench_partial_store_u16_4(void) {
+    uint16_t a[BENCH_NVEC][8], out[BENCH_NVEC][8];
+    simd_v16u_8 acc; uint32_t sink = 0;
+    int i; unsigned long long it; double t0, t1, ns;
+    for (i = 0; i < BENCH_NVEC; i++) {
+        int j; for (j = 0; j < 8; j++) { a[i][j] = rnd_u16(); out[i][j] = 0; }
+    }
+    acc = simd_load_u16(a[0]);
+    t0 = now_ns();
+    for (it = 0; it < BENCH_ITERS; it++)
+        for (i = 0; i < BENCH_NVEC; i++) {
+            simd_store_u16_partial(out[i], acc, 4);
+            acc = simd_add_u16(acc, simd_load_u16(a[i]));
+        }
+    t1 = now_ns();
+    for (i = 0; i < BENCH_NVEC; i++) sink += out[i][0];
+    g_sink = sink;
+    ns = t1 - t0;
+    return make_result("store_partial4_u16", ns,
+        (double)BENCH_ITERS*BENCH_NVEC,
+        (double)BENCH_ITERS*BENCH_NVEC*4.0);
+}
+
+static bench_result bench_partial_store_i32_2(void) {
+    int32_t a[BENCH_NVEC][4], out[BENCH_NVEC][4];
+    simd_v32i_4 acc; uint32_t sink = 0;
+    int i; unsigned long long it; double t0, t1, ns;
+    for (i = 0; i < BENCH_NVEC; i++) {
+        int j; for (j = 0; j < 4; j++) { a[i][j] = (int32_t)rng_next(); out[i][j] = 0; }
+    }
+    acc = simd_load_i32(a[0]);
+    t0 = now_ns();
+    for (it = 0; it < BENCH_ITERS; it++)
+        for (i = 0; i < BENCH_NVEC; i++) {
+            simd_store_i32_partial(out[i], acc, 2);
+            acc = simd_add_i32(acc, simd_load_i32(a[i]));
+        }
+    t1 = now_ns();
+    for (i = 0; i < BENCH_NVEC; i++) sink += (uint32_t)out[i][0];
+    g_sink = sink;
+    ns = t1 - t0;
+    return make_result("store_partial2_i32", ns,
+        (double)BENCH_ITERS*BENCH_NVEC,
+        (double)BENCH_ITERS*BENCH_NVEC*2.0);
+}
+
+static bench_result bench_partial_store_f32_1(void) {
+    float a[BENCH_NVEC][4], out[BENCH_NVEC][4];
+    simd_v32f_4 acc; uint32_t sink = 0;
+    int i; unsigned long long it; double t0, t1, ns;
+    for (i = 0; i < BENCH_NVEC; i++) {
+        int j; for (j = 0; j < 4; j++) { a[i][j] = rnd_f32(); out[i][j] = 0.0f; }
+    }
+    acc = simd_load_f32(a[0]);
+    t0 = now_ns();
+    for (it = 0; it < BENCH_ITERS; it++)
+        for (i = 0; i < BENCH_NVEC; i++) {
+            simd_store_f32_partial(out[i], acc, 1);
+            acc = simd_add_f32(acc, simd_load_f32(a[i]));
+        }
+    t1 = now_ns();
+    for (i = 0; i < BENCH_NVEC; i++) sink += f32_bits(out[i][0]);
+    g_sink = sink;
+    ns = t1 - t0;
+    return make_result("store_partial1_f32", ns,
+        (double)BENCH_ITERS*BENCH_NVEC,
+        (double)BENCH_ITERS*BENCH_NVEC*1.0);
+}
+
 /* 新增加载接口 bench: aligned load (aligned 数组) */
 static bench_result bench_aligned_load_u8(void) {
     static TEST_ALIGN16 uint8_t a[BENCH_NVEC][16];
@@ -1665,7 +1767,7 @@ static bench_result run_bench(bench_result (*fn)(void)) {
  * ============================================================ */
 int main(int argc, char **argv) {
     int i;
-    bench_result results[19];
+    bench_result results[26];
     printf("ccsimd.h correctness tests\n");
     printf("--------------------------\n");
     test_load_store();
@@ -1734,10 +1836,17 @@ int main(int argc, char **argv) {
     results[16] = run_bench(bench_madd_i16);
     results[17] = run_bench(bench_add_i64);
     results[18] = run_bench(bench_hsum_i64);
+    results[19] = run_bench(bench_partial_store_u8_1);
+    results[20] = run_bench(bench_partial_store_u8_4);
+    results[21] = run_bench(bench_partial_store_u8_8);
+    results[22] = run_bench(bench_partial_store_u8_12);
+    results[23] = run_bench(bench_partial_store_u16_4);
+    results[24] = run_bench(bench_partial_store_i32_2);
+    results[25] = run_bench(bench_partial_store_f32_1);
 
     printf("%-20s %14s %14s\n", "operation", "ns/vector", "ns/element");
     printf("%-20s %14s %14s\n", "---------", "---------", "----------");
-    for (i = 0; i < 19; i++) {
+    for (i = 0; i < 26; i++) {
         printf("%-20s %14.3f %14.3f\n",
                results[i].name, results[i].ns_per_vec, results[i].ns_per_elem);
     }

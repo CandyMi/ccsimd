@@ -483,6 +483,26 @@ static inline uint64_t simd_priv_load_bytes(const uint8_t* p, size_t n)
     return v;
 }
 
+/* Store 1..8 bytes from the low end of a u64.  Fixed-size pieces keep the
+ * value in a register instead of spilling it to a temporary buffer and
+ * copying back out, mirroring simd_priv_load_bytes. */
+static inline void simd_priv_store_bytes(uint8_t* p, uint64_t v, size_t n)
+{
+    switch (n) {
+    case 8: { uint64_t x = v; memcpy(p, &x, 8); break; }
+    case 7: { uint32_t a = (uint32_t)v; uint16_t b = (uint16_t)(v >> 32);
+              memcpy(p, &a, 4); memcpy(p + 4, &b, 2); p[6] = (uint8_t)(v >> 48); break; }
+    case 6: { uint32_t a = (uint32_t)v; uint16_t b = (uint16_t)(v >> 32);
+              memcpy(p, &a, 4); memcpy(p + 4, &b, 2); break; }
+    case 5: { uint32_t a = (uint32_t)v; memcpy(p, &a, 4); p[4] = (uint8_t)(v >> 32); break; }
+    case 4: { uint32_t a = (uint32_t)v; memcpy(p, &a, 4); break; }
+    case 3: { uint16_t a = (uint16_t)v; memcpy(p, &a, 2); p[2] = (uint8_t)(v >> 16); break; }
+    case 2: { uint16_t a = (uint16_t)v; memcpy(p, &a, 2); break; }
+    case 1: p[0] = (uint8_t)v; break;
+    default: break;
+    }
+}
+
 #if defined(SIMD_ARCH_X86)
 /* MSVC only declares _mm_cvtsi64_si128 for 64-bit targets. */
 static inline __m128i simd_priv_u64_to_128(uint64_t v)
@@ -527,40 +547,59 @@ static inline simd_v32f_4 simd_load_f32_partial(const float* p, size_t n)
     return _mm_castsi128_ps(simd_priv_load_bytes_128((const uint8_t*)p, n * sizeof *p));
 }
 
+/* Low 64 bits of a 128-bit vector.  32-bit x86 has no _mm_cvtsi128_si64,
+ * so it is assembled from the two 32-bit halves. */
+static inline uint64_t simd_priv_lo_u64(__m128i v)
+{
+#if defined(_M_X64) || defined(__x86_64__)
+    return (uint64_t)_mm_cvtsi128_si64(v);
+#else
+    uint32_t lo = (uint32_t)_mm_cvtsi128_si32(v);
+    uint32_t hi = (uint32_t)_mm_cvtsi128_si32(_mm_unpackhi_epi64(v, v));
+    return (uint64_t)lo | ((uint64_t)hi << 32);
+#endif
+}
+
+/* Store 1..15 bytes from the low lanes.  n == 8 is one movq and n < 8 stays
+ * in general-purpose registers, so no temporary buffer is involved. */
+static inline void simd_priv_store_bytes_128(uint8_t* p, __m128i v, size_t n)
+{
+    if (n > 8) {
+        _mm_storel_epi64((__m128i*)p, v);
+        simd_priv_store_bytes(p + 8, simd_priv_lo_u64(_mm_srli_si128(v, 8)), n - 8);
+        return;
+    }
+    if (n == 8) { _mm_storel_epi64((__m128i*)p, v); return; }
+    simd_priv_store_bytes(p, simd_priv_lo_u64(v), n);
+}
+
 static inline void simd_store_u8_partial(uint8_t* p, simd_v8u_16 v, size_t n)
 {
-    uint8_t tmp[16];
     if (n >= 16) { _mm_storeu_si128((__m128i*)p, v); return; }
     if (n == 0) return;
-    _mm_storeu_si128((__m128i*)tmp, v);
-    memcpy(p, tmp, n);
+    simd_priv_store_bytes_128(p, v, n);
 }
 
 static inline void simd_store_u16_partial(uint16_t* p, simd_v16u_8 v, size_t n)
 {
-    uint16_t tmp[8];
     if (n >= 8) { _mm_storeu_si128((__m128i*)p, v); return; }
     if (n == 0) return;
-    _mm_storeu_si128((__m128i*)tmp, v);
-    memcpy(p, tmp, n * sizeof *p);
+    simd_priv_store_bytes_128((uint8_t*)p, v, n * sizeof *p);
 }
 
 static inline void simd_store_i32_partial(int32_t* p, simd_v32i_4 v, size_t n)
 {
-    int32_t tmp[4];
     if (n >= 4) { _mm_storeu_si128((__m128i*)p, v); return; }
     if (n == 0) return;
-    _mm_storeu_si128((__m128i*)tmp, v);
-    memcpy(p, tmp, n * sizeof *p);
+    simd_priv_store_bytes_128((uint8_t*)p, v, n * sizeof *p);
 }
 
 static inline void simd_store_f32_partial(float* p, simd_v32f_4 v, size_t n)
 {
-    float tmp[4];
     if (n >= 4) { _mm_storeu_ps(p, v); return; }
     if (n == 0) return;
-    _mm_storeu_ps(tmp, v);
-    memcpy(p, tmp, n * sizeof *p);
+    if (n == 1) { _mm_store_ss(p, v); return; }
+    simd_priv_store_bytes_128((uint8_t*)p, _mm_castps_si128(v), n * sizeof *p);
 }
 
 #elif defined(SIMD_ARCH_NEON)
@@ -595,37 +634,49 @@ static inline simd_v32f_4 simd_load_f32_partial(const float* p, size_t n)
     return vreinterpretq_f32_u8(simd_priv_load_bytes_128((const uint8_t*)p, n * sizeof *p));
 }
 
+/* Low 64 bits of a 128-bit vector, via a single umov/fmov. */
+static inline uint64_t simd_priv_lo_u64(uint8x16_t v)
+{
+    return vgetq_lane_u64(vreinterpretq_u64_u8(v), 0);
+}
+
+/* Store 1..15 bytes from the low lanes.  n == 8 is one str d0 and n < 8
+ * stays in general-purpose registers, so no temporary buffer is involved. */
+static inline void simd_priv_store_bytes_128(uint8_t* p, uint8x16_t v, size_t n)
+{
+    if (n > 8) {
+        vst1_u8(p, vget_low_u8(v));
+        simd_priv_store_bytes(p + 8, vgetq_lane_u64(vreinterpretq_u64_u8(v), 1), n - 8);
+        return;
+    }
+    if (n == 8) { vst1_u8(p, vget_low_u8(v)); return; }
+    simd_priv_store_bytes(p, vgetq_lane_u64(vreinterpretq_u64_u8(v), 0), n);
+}
+
 static inline void simd_store_u8_partial(uint8_t* p, simd_v8u_16 v, size_t n)
 {
-    uint8_t tmp[16];
     if (n >= 16) { vst1q_u8(p, v); return; }
     if (n == 0) return;
-    vst1q_u8(tmp, v);
-    memcpy(p, tmp, n);
+    simd_priv_store_bytes_128(p, v, n);
 }
 static inline void simd_store_u16_partial(uint16_t* p, simd_v16u_8 v, size_t n)
 {
-    uint16_t tmp[8];
     if (n >= 8) { vst1q_u16(p, v); return; }
     if (n == 0) return;
-    vst1q_u16(tmp, v);
-    memcpy(p, tmp, n * sizeof *p);
+    simd_priv_store_bytes_128((uint8_t*)p, vreinterpretq_u8_u16(v), n * sizeof *p);
 }
 static inline void simd_store_i32_partial(int32_t* p, simd_v32i_4 v, size_t n)
 {
-    int32_t tmp[4];
     if (n >= 4) { vst1q_s32(p, v); return; }
     if (n == 0) return;
-    vst1q_s32(tmp, v);
-    memcpy(p, tmp, n * sizeof *p);
+    simd_priv_store_bytes_128((uint8_t*)p, vreinterpretq_u8_s32(v), n * sizeof *p);
 }
 static inline void simd_store_f32_partial(float* p, simd_v32f_4 v, size_t n)
 {
-    float tmp[4];
     if (n >= 4) { vst1q_f32(p, v); return; }
     if (n == 0) return;
-    vst1q_f32(tmp, v);
-    memcpy(p, tmp, n * sizeof *p);
+    if (n == 1) { vst1q_lane_f32(p, v, 0); return; }
+    simd_priv_store_bytes_128((uint8_t*)p, vreinterpretq_u8_f32(v), n * sizeof *p);
 }
 
 #else /* SIMD_ARCH_SCALAR */
