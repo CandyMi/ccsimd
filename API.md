@@ -5,6 +5,9 @@ native intrinsic types, so raw intrinsics remain usable as an escape hatch.
 Every operation is implemented for the x86, NEON and scalar backends; CI
 compares the public function and macro sets across all three.
 
+The 256-bit layer lives in `ccsimd2.h` and is documented in
+[API2.md](API2.md).
+
 ## Types and lane counts
 
 | Type | Elements | Lanes |

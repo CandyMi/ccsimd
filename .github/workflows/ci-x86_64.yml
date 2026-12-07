@@ -32,6 +32,8 @@ jobs:
           make -C build config=${{ matrix.config }}_x86_64 CFLAGS="$EXTRA_CFLAGS"
           exe=$(find bin -type f -name 'ccsimd-test' | head -n 1)
           "$exe"
+          exe2=$(find bin -type f -name 'ccsimd-test2' | head -n 1)
+          "$exe2" --no-bench
 
   sanitizers:
     runs-on: ubuntu-latest
@@ -49,6 +51,8 @@ jobs:
           make -C build config=asan_x86_64
           exe=$(find bin -type f -name 'ccsimd-test' | head -n 1)
           "$exe"
+          exe2=$(find bin -type f -name 'ccsimd-test2' | head -n 1)
+          "$exe2" --no-bench
 
   coverage:
     runs-on: ubuntu-latest
@@ -65,7 +69,7 @@ jobs:
       - name: Measure x86_64 backend
         run: |
           premake5 --cc=gcc gmake
-          make -C build config=debug_x86_64 CFLAGS="--coverage" LDFLAGS="--coverage"
+          make -C build config=debug_x86_64 test CFLAGS="--coverage" LDFLAGS="--coverage"
           ./bin/Debug_x86_64/ccsimd-test --no-bench
           lcov --capture --directory build/obj --output-file x86.info --ignore-errors mismatch
           lcov --extract x86.info '*/ccsimd.h' --output-file x86_lib.info
@@ -78,7 +82,7 @@ jobs:
       - name: Measure scalar backend
         run: |
           make -C build config=debug_x86_64 clean
-          make -C build config=debug_x86_64 CFLAGS="--coverage -DCCSIMD_FORCE_SCALAR" LDFLAGS="--coverage"
+          make -C build config=debug_x86_64 test CFLAGS="--coverage -DCCSIMD_FORCE_SCALAR" LDFLAGS="--coverage"
           ./bin/Debug_x86_64/ccsimd-test --no-bench
           lcov --capture --directory build/obj --output-file scalar.info --ignore-errors mismatch
           lcov --extract scalar.info '*/ccsimd.h' --output-file scalar_lib.info
@@ -162,6 +166,8 @@ jobs:
           make -C build config=release_x86_64
           exe=$(find bin -type f -name 'ccsimd-test.exe' | head -n 1)
           "$exe"
+          exe2=$(find bin -type f -name 'ccsimd-test2.exe' | head -n 1)
+          "$exe2" --no-bench
 
   freebsd:
     runs-on: ubuntu-latest
@@ -178,6 +184,8 @@ jobs:
             gmake -C build config=release_x86_64
             exe=$(find bin -type f -name 'ccsimd-test' | head -n 1)
             "$exe"
+            exe2=$(find bin -type f -name 'ccsimd-test2' | head -n 1)
+            "$exe2" --no-bench
 
   cpp:
     runs-on: ubuntu-latest
@@ -188,6 +196,8 @@ jobs:
           printf '#include "ccsimd.h"\nint main(void){ simd_v8u_16 a = simd_set1_u8(1); (void)a; return 0; }\n' > /tmp/t.cpp
           g++ -std=c++17 -O2 -msse4.1 -Werror -pedantic -Wall -Wextra -I. /tmp/t.cpp -o /tmp/t
           /tmp/t
+          printf '#include "ccsimd2.h"\nint main(void){ simd256_v8u_32 a = simd256_set1_u8(1); (void)a; return 0; }\n' > /tmp/t2.cpp
+          g++ -std=c++17 -O2 -mavx2 -Werror -pedantic -Wall -Wextra -I. /tmp/t2.cpp -o /tmp/t2
 
   docs:
     runs-on: ubuntu-latest

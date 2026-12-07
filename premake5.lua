@@ -80,3 +80,48 @@ filter { "system:linux or bsd", "platforms:x86" }
     buildoptions { "-msse4.1", "-mfpmath=sse" }
 filter { "system:linux or bsd", "platforms:x86_64" }
     buildoptions { "-msse4.1" }
+
+-- 256-bit test program.  ccsimd2.h has no scalar fallback, so test2 is
+-- only built for the real 256-bit targets: x86_64 (AVX2) and ARM64 (NEON).
+project "test2"
+    kind "ConsoleApp"
+    includedirs { "." }
+    targetdir "bin/%{cfg.buildcfg}_%{cfg.platform}"
+    targetname "ccsimd-test2"
+
+    files { "test2.c", "ccsimd2.h", "ccsimd.h" }
+
+filter { "configurations:Release" }
+    optimize "Speed"
+    defines { "NDEBUG" }
+
+filter { "configurations:Debug" }
+    optimize "Debug"
+    symbols "On"
+
+filter { "configurations:Scalar" }
+    optimize "Speed"
+    defines { "NDEBUG", "CCSIMD_FORCE_SCALAR" }
+
+-- AVX2 is required by ccsimd2.h on x86_64.  Do not add AVX2 flags globally:
+-- test.c must keep benchmarking the 128-bit SSE4.1 path.  Scalar/x86
+-- configurations build the skip main in test2.c instead.
+if is_vs then
+    filter { "configurations:Asan" }
+        optimize "Off"
+        symbols "On"
+        buildoptions { "/fsanitize=address" }
+
+    filter { "configurations:Release or Debug or Asan", "system:windows", "platforms:x86_64" }
+        removebuildoptions { "/arch:AVX" }
+        buildoptions { "/arch:AVX2" }
+else
+    filter { "configurations:Asan" }
+        optimize "Off"
+        symbols "On"
+        buildoptions { "-fsanitize=address,undefined", "-fno-sanitize-recover=all" }
+        linkoptions { "-fsanitize=address,undefined" }
+
+    filter { "configurations:Release or Debug or Asan", "platforms:x86_64" }
+        buildoptions { "-mavx2" }
+end

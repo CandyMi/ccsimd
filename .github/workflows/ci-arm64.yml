@@ -35,6 +35,12 @@ jobs:
             qemu-aarch64 -L /usr/aarch64-linux-gnu "$exe" > "$RUNNER_TEMP/bench-arm64.txt"
           fi
           cat "$RUNNER_TEMP/bench-arm64.txt"
+          exe2=$(find bin -type f -name 'ccsimd-test2' | head -n 1)
+          if command -v qemu-aarch64-static >/dev/null 2>&1; then
+            qemu-aarch64-static -cpu max "$exe2" --no-bench
+          else
+            qemu-aarch64 -cpu max -L /usr/aarch64-linux-gnu "$exe2" --no-bench
+          fi
       - name: Upload ARM64 benchmark output
         uses: actions/upload-artifact@v4
         with:
@@ -62,3 +68,7 @@ jobs:
         env:
           CC: gcc
         run: sh tools/check_api.sh
+      - name: Compare AVX2 and NEON2 API sets
+        env:
+          CC: gcc
+        run: sh tools/check_api2.sh
