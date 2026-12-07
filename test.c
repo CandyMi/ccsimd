@@ -6,6 +6,13 @@
  *   ARM:    clang -O2 test.c -o test
  *   scalar: gcc -O2 -DCCSIMD_FORCE_SCALAR test.c -o test
  */
+
+/* clock_gettime/CLOCK_MONOTONIC are POSIX, but -std=c11 makes glibc hide
+ * them unless a feature-test macro asks for POSIX.1-2001 visibility. */
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
