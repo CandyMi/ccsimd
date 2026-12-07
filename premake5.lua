@@ -71,12 +71,12 @@ else
         linkoptions { "-fsanitize=address,undefined" }
 
     filter { "system:windows", "platforms:x86" }
-        buildoptions { "-msse4.1" }
+        buildoptions { "-msse4.1", "-mfpmath=sse" }
     filter { "system:windows", "platforms:x86_64" }
         buildoptions { "-msse4.1" }
 end
 
 filter { "system:linux or bsd", "platforms:x86" }
-    buildoptions { "-msse4.1" }
+    buildoptions { "-msse4.1", "-mfpmath=sse" }
 filter { "system:linux or bsd", "platforms:x86_64" }
     buildoptions { "-msse4.1" }
