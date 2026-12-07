@@ -96,8 +96,8 @@ jobs:
           # toolset.  Drop the element so MSBuild falls back to the installed
           # DefaultPlatformToolset.
           $proj = "build\test.vcxproj"
-          Get-Content $proj | Where-Object { $_ -notmatch '<PlatformToolset>' } |
-            Set-Content $proj
+          $lines = Get-Content $proj | Where-Object { $_ -notmatch '<PlatformToolset>' }
+          Set-Content $proj $lines
           msbuild build\ccsimd.sln /m /p:Configuration=Release /p:Platform=${{ matrix.platform }}
       - name: Run (x86/x64)
         if: matrix.platform != 'ARM64'
