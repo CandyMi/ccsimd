@@ -1357,7 +1357,7 @@ static inline int32_t simd_hsum_i32(simd_v32i_4 v){ return vaddvq_s32(v); }
 static inline float   simd_hsum_f32(simd_v32f_4 v){ return vaddvq_f32(v); }
 static inline int64_t simd_hsum_i64(simd_v64i_2 v)
 {
-    return (int64_t)((uint64_t)vgetq_lane_s64(v, 0) + (uint64_t)vgetq_lane_s64(v, 1));
+    return vaddvq_s64(v);
 }
 
 #else
