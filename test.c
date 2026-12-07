@@ -298,6 +298,178 @@ static void test_shuffle(void) {
     }
 }
 
+static void test_cmpgt(void) {
+    uint8_t  a8[16], b8[16], o8[16];
+    int8_t   ai8[16], bi8[16], oi8[16];
+    uint16_t a16[8], b16[8], o16[8];
+    int16_t  ai16[8], bi16[8], oi16[8];
+    int32_t  a32[4], b32[4], o32[4];
+    int i, n;
+
+    /* boundary lanes: equal, adjacent, sign boundary, extremes */
+    a8[0] = 0;   b8[0] = 0;    a8[1] = 0;   b8[1] = 255;
+    a8[2] = 255; b8[2] = 0;    a8[3] = 127; b8[3] = 128;
+    a8[4] = 128; b8[4] = 127;  a8[5] = 1;   b8[5] = 0;
+    for (i = 6; i < 16; i++) { a8[i] = rnd_u8(); b8[i] = rnd_u8(); }
+    for (i = 0; i < 16; i++) { ai8[i] = (int8_t)a8[i]; bi8[i] = (int8_t)b8[i]; }
+
+    simd_store_u8(o8, simd_cmpgt_u8(simd_load_u8(a8), simd_load_u8(b8)));
+    for (i = 0; i < 16; i++) CHECK(o8[i] == (a8[i] > b8[i] ? 0xFF : 0x00), "cmpgt_u8 boundary");
+    simd_store_i8(oi8, simd_cmpgt_i8(simd_load_i8(ai8), simd_load_i8(bi8)));
+    for (i = 0; i < 16; i++) CHECK(oi8[i] == (ai8[i] > bi8[i] ? -1 : 0), "cmpgt_i8 boundary");
+
+    a16[0] = 0;    b16[0] = 0;      a16[1] = 0;    b16[1] = 0xFFFF;
+    a16[2] = 0xFFFF; b16[2] = 0;    a16[3] = 0x7FFF; b16[3] = 0x8000;
+    a16[4] = 0x8000; b16[4] = 0x7FFF;
+    for (i = 5; i < 8; i++) { a16[i] = rnd_u16(); b16[i] = rnd_u16(); }
+    for (i = 0; i < 8; i++) { ai16[i] = (int16_t)a16[i]; bi16[i] = (int16_t)b16[i]; }
+
+    simd_store_u16(o16, simd_cmpgt_u16(simd_load_u16(a16), simd_load_u16(b16)));
+    for (i = 0; i < 8; i++) CHECK(o16[i] == (a16[i] > b16[i] ? 0xFFFF : 0x0000), "cmpgt_u16 boundary");
+    simd_store_i16(oi16, simd_cmpgt_i16(simd_load_i16(ai16), simd_load_i16(bi16)));
+    for (i = 0; i < 8; i++) CHECK(oi16[i] == (ai16[i] > bi16[i] ? -1 : 0), "cmpgt_i16 boundary");
+
+    a32[0] = INT32_MIN; b32[0] = INT32_MAX;
+    a32[1] = INT32_MAX; b32[1] = INT32_MIN;
+    a32[2] = 0;         b32[2] = 0;
+    a32[3] = -1;        b32[3] = 1;
+    simd_store_i32(o32, simd_cmpgt_i32(simd_load_i32(a32), simd_load_i32(b32)));
+    for (i = 0; i < 4; i++) CHECK(o32[i] == (a32[i] > b32[i] ? -1 : 0), "cmpgt_i32 boundary");
+
+    for (n = 0; n < 64; n++) {
+        for (i = 0; i < 16; i++) { a8[i] = rnd_u8(); b8[i] = rnd_u8(); }
+        simd_store_u8(o8, simd_cmpgt_u8(simd_load_u8(a8), simd_load_u8(b8)));
+        for (i = 0; i < 16; i++) CHECK(o8[i] == (a8[i] > b8[i] ? 0xFF : 0x00), "cmpgt_u8 random");
+
+        for (i = 0; i < 8; i++) { a16[i] = rnd_u16(); b16[i] = rnd_u16(); }
+        simd_store_u16(o16, simd_cmpgt_u16(simd_load_u16(a16), simd_load_u16(b16)));
+        for (i = 0; i < 8; i++) CHECK(o16[i] == (a16[i] > b16[i] ? 0xFFFF : 0x0000), "cmpgt_u16 random");
+
+        for (i = 0; i < 8; i++) { ai16[i] = (int16_t)rnd_u16(); bi16[i] = (int16_t)rnd_u16(); }
+        simd_store_i16(oi16, simd_cmpgt_i16(simd_load_i16(ai16), simd_load_i16(bi16)));
+        for (i = 0; i < 8; i++) CHECK(oi16[i] == (ai16[i] > bi16[i] ? -1 : 0), "cmpgt_i16 random");
+
+        for (i = 0; i < 4; i++) { a32[i] = rnd_i32(); b32[i] = rnd_i32(); }
+        simd_store_i32(o32, simd_cmpgt_i32(simd_load_i32(a32), simd_load_i32(b32)));
+        for (i = 0; i < 4; i++) CHECK(o32[i] == (a32[i] > b32[i] ? -1 : 0), "cmpgt_i32 random");
+    }
+}
+
+static void test_mulhi_avg(void) {
+    static const uint16_t ea[8] = {0, 1, 2, 0x7FFF, 0x8000, 0xFFFF, 0xFFFF, 0x0100};
+    static const uint16_t eb[8] = {0xFFFF, 0xFFFF, 0x8000, 0x8000, 0x8000, 0xFFFF, 0x0002, 0x0100};
+    uint16_t a[8], b[8], o[8];
+    uint8_t  x[16], y[16], z[16];
+    int i, n;
+
+    memcpy(a, ea, sizeof a);
+    memcpy(b, eb, sizeof b);
+    simd_store_u16(o, simd_mulhi_u16(simd_load_u16(a), simd_load_u16(b)));
+    for (i = 0; i < 8; i++)
+        CHECK(o[i] == (uint16_t)(((uint32_t)a[i] * (uint32_t)b[i]) >> 16), "mulhi_u16 boundary");
+
+    for (n = 0; n < 64; n++) {
+        for (i = 0; i < 8; i++) { a[i] = rnd_u16(); b[i] = rnd_u16(); }
+        simd_store_u16(o, simd_mulhi_u16(simd_load_u16(a), simd_load_u16(b)));
+        for (i = 0; i < 8; i++)
+            CHECK(o[i] == (uint16_t)(((uint32_t)a[i] * (uint32_t)b[i]) >> 16), "mulhi_u16 random");
+    }
+
+    x[0] = 0;   y[0] = 0;    x[1] = 0;   y[1] = 1;
+    x[2] = 255; y[2] = 255;  x[3] = 255; y[3] = 0;
+    x[4] = 128; y[4] = 127;  x[5] = 1;   y[5] = 2;
+    for (i = 6; i < 16; i++) { x[i] = rnd_u8(); y[i] = rnd_u8(); }
+    simd_store_u8(z, simd_avg_u8(simd_load_u8(x), simd_load_u8(y)));
+    for (i = 0; i < 16; i++)
+        CHECK(z[i] == (uint8_t)(((unsigned)x[i] + (unsigned)y[i] + 1u) >> 1), "avg_u8 boundary");
+
+    for (n = 0; n < 64; n++) {
+        for (i = 0; i < 16; i++) { x[i] = rnd_u8(); y[i] = rnd_u8(); }
+        simd_store_u8(z, simd_avg_u8(simd_load_u8(x), simd_load_u8(y)));
+        for (i = 0; i < 16; i++)
+            CHECK(z[i] == (uint8_t)(((unsigned)x[i] + (unsigned)y[i] + 1u) >> 1), "avg_u8 random");
+    }
+}
+
+static void test_unpack(void) {
+    uint8_t a[16], b[16], out[16], expect[16];
+    int i, n;
+
+    for (i = 0; i < 16; i++) { a[i] = (uint8_t)i; b[i] = (uint8_t)(0x80 + i); }
+    simd_store_u8(out, simd_unpacklo_u8(simd_load_u8(a), simd_load_u8(b)));
+    for (i = 0; i < 8; i++) { expect[2*i] = a[i]; expect[2*i+1] = b[i]; }
+    CHECK_MEM(out, expect, 16, "unpacklo_u8");
+
+    simd_store_u8(out, simd_unpackhi_u8(simd_load_u8(a), simd_load_u8(b)));
+    for (i = 0; i < 8; i++) { expect[2*i] = a[8+i]; expect[2*i+1] = b[8+i]; }
+    CHECK_MEM(out, expect, 16, "unpackhi_u8");
+
+    for (n = 0; n < 64; n++) {
+        for (i = 0; i < 16; i++) { a[i] = rnd_u8(); b[i] = rnd_u8(); }
+        simd_store_u8(out, simd_unpacklo_u8(simd_load_u8(a), simd_load_u8(b)));
+        for (i = 0; i < 8; i++) { expect[2*i] = a[i]; expect[2*i+1] = b[i]; }
+        CHECK_MEM(out, expect, 16, "unpacklo_u8 random");
+        simd_store_u8(out, simd_unpackhi_u8(simd_load_u8(a), simd_load_u8(b)));
+        for (i = 0; i < 8; i++) { expect[2*i] = a[8+i]; expect[2*i+1] = b[8+i]; }
+        CHECK_MEM(out, expect, 16, "unpackhi_u8 random");
+    }
+}
+
+static void test_maddubs_packus(void) {
+    uint8_t  a[16];
+    int8_t   b[16];
+    int16_t  o[8];
+    int16_t  pa[8], pb[8];
+    uint8_t  po[16];
+    int i, n;
+
+    a[0] = 255; b[0] = 127;  a[1] = 255; b[1] = 127;   /* saturate high */
+    a[2] = 255; b[2] = -128; a[3] = 255; b[3] = -128;  /* saturate low */
+    a[4] = 0;   b[4] = -128; a[5] = 0;   b[5] = 127;
+    a[6] = 1;   b[6] = 1;    a[7] = 2;   b[7] = 2;
+    for (i = 8; i < 16; i++) { a[i] = rnd_u8(); b[i] = (int8_t)rnd_u8(); }
+
+    simd_store_i16(o, simd_maddubs_u8(simd_load_u8(a), simd_load_i8(b)));
+    for (i = 0; i < 8; i++) {
+        int s = (int)a[2*i] * (int)b[2*i] + (int)a[2*i+1] * (int)b[2*i+1];
+        s = s > 32767 ? 32767 : (s < -32768 ? -32768 : s);
+        CHECK(o[i] == (int16_t)s, "maddubs_u8 boundary");
+    }
+
+    for (n = 0; n < 128; n++) {
+        for (i = 0; i < 16; i++) { a[i] = rnd_u8(); b[i] = (int8_t)rnd_u8(); }
+        simd_store_i16(o, simd_maddubs_u8(simd_load_u8(a), simd_load_i8(b)));
+        for (i = 0; i < 8; i++) {
+            int s = (int)a[2*i] * (int)b[2*i] + (int)a[2*i+1] * (int)b[2*i+1];
+            s = s > 32767 ? 32767 : (s < -32768 ? -32768 : s);
+            CHECK(o[i] == (int16_t)s, "maddubs_u8 random");
+        }
+    }
+
+    pa[0] = -32768; pb[0] = 32767;
+    pa[1] = -1;     pb[1] = 256;
+    pa[2] = 0;      pb[2] = 255;
+    pa[3] = 127;    pb[3] = 128;
+    for (i = 4; i < 8; i++) { pa[i] = (int16_t)rnd_u16(); pb[i] = (int16_t)rnd_u16(); }
+
+    simd_store_u8(po, simd_packus_i16(simd_load_i16(pa), simd_load_i16(pb)));
+    for (i = 0; i < 8; i++) {
+        int va = pa[i], vb = pb[i];
+        CHECK(po[i]     == (uint8_t)(va < 0 ? 0 : (va > 255 ? 255 : va)), "packus_i16 a boundary");
+        CHECK(po[i + 8] == (uint8_t)(vb < 0 ? 0 : (vb > 255 ? 255 : vb)), "packus_i16 b boundary");
+    }
+
+    for (n = 0; n < 64; n++) {
+        for (i = 0; i < 8; i++) { pa[i] = (int16_t)rnd_u16(); pb[i] = (int16_t)rnd_u16(); }
+        simd_store_u8(po, simd_packus_i16(simd_load_i16(pa), simd_load_i16(pb)));
+        for (i = 0; i < 8; i++) {
+            int va = pa[i], vb = pb[i];
+            CHECK(po[i]     == (uint8_t)(va < 0 ? 0 : (va > 255 ? 255 : va)), "packus_i16 a random");
+            CHECK(po[i + 8] == (uint8_t)(vb < 0 ? 0 : (vb > 255 ? 255 : vb)), "packus_i16 b random");
+        }
+    }
+}
+
 static void test_movemask(void) {
     uint8_t v[16];
     int i;
@@ -1182,6 +1354,10 @@ int main(int argc, char **argv) {
     test_shift();
     test_hsum();
     test_shuffle();
+    test_cmpgt();
+    test_mulhi_avg();
+    test_unpack();
+    test_maddubs_packus();
     test_movemask();
     /* extended load/store */
     test_aligned();

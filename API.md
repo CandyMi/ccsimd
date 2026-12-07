@@ -41,6 +41,8 @@ simd_store_*_stream, simd_stream_fence()
 simd_add_{u8,i8,u16,i16,i32,f32}    /* integers wrap */
 simd_sub_{u8,i8,u16,i16,i32,f32}
 simd_mul_{u16,i16,i32,f32}
+simd_mulhi_u16                      /* (a * b) >> 16, unsigned */
+simd_avg_u8                         /* rounded average: (a + b + 1) >> 1 */
 
 simd_adds_{u8,i8,u16,i16}           /* saturating */
 simd_subs_{u8,i8,u16,i16}
@@ -70,13 +72,26 @@ simd_sra_i16(v, n)   simd_sra_i32(v, n)  /* arithmetic */
 
 ```c
 simd_cmp_eq_{u8,i8,u16,i16,i32}   /* true lane = all-ones */
+simd_cmpgt_{u8,i8,u16,i16,i32}    /* true lane = all-ones; u* unsigned, i* signed */
 
 simd_select_{u8,i8,u16,i16,i32}   /* mask ? a : b, keyed off element sign */
 simd_shuffle_u8                   /* pshufb/tbl: bit 7 set -> zero lane */
+simd_unpacklo_u8, simd_unpackhi_u8 /* interleave low/high 8 bytes of a and b */
 simd_movemask_u8                  /* one bit per byte, MSB first */
 
 simd_hsum_i32(simd_v32i_4)        /* horizontal sum -> int32_t */
 simd_hsum_f32(simd_v32f_4)        /* horizontal sum -> float   */
+```
+
+## Mixed-sign byte operations
+
+```c
+simd_maddubs_u8(simd_v8u_16 a, simd_v8i_16 b)  /* a unsigned * b signed,
+                                                  adjacent pairs summed and
+                                                  saturated into int16 */
+simd_packus_i16(simd_v16i_8 a, simd_v16i_8 b)  /* saturate signed int16 to
+                                                  uint8; low half from a,
+                                                  high half from b */
 ```
 
 ## Lane access
@@ -110,6 +125,20 @@ compiled with; they stay useful in a scalar build.
 * **`select` is element-wise**: the sign bit of each element (bit 7 for i8/u8,
   bit 15 for i16/u16, bit 31 for i32) chooses between `a` and `b`. Non-full-word
   masks behave identically on x86, NEON and scalar.
+* **`cmpgt` writes all-ones on true lanes.** The `u*` variants compare as
+  unsigned (`_mm_cmpgt_epi*` with a sign-bit bias on x86, `vcgtq_u*` on NEON);
+  the `i*` variants compare as signed. The resulting mask feeds `select` and
+  `movemask` unchanged.
+* **`mulhi_u16` returns the high 16 bits** of the unsigned 32-bit product
+  `(uint32_t)a * b`.
+* **`avg_u8` rounds up**: `(a + b + 1) >> 1`, matching `PAVGB`/`VRHADD`.
+* **`maddubs_u8`** treats `a` as unsigned and `b` as signed, multiplies
+  corresponding bytes, adds adjacent pairs, and saturates each result to
+  `int16`. **`packus_i16`** saturates signed `int16` values to `uint8`
+  (negative -> 0, >255 -> 255), writing `a` to bytes 0-7 and `b` to 8-15.
+* **`unpacklo_u8`/`unpackhi_u8`** follow the `_mm_unpacklo_epi8` layout:
+  `[a0,b0,a1,b1,...]` for the low half and `[a8,b8,a9,b9,...]` for the high
+  half.
 * **Integer arithmetic wraps** (two's complement) unless the name contains
   `adds`/`subs` (saturating).
 * `simd_abs_*` of `INT_MIN` returns `INT_MIN`, matching x86 `PABS*` and

@@ -761,6 +761,9 @@ static inline simd_v16i_8 simd_mul_i16(simd_v16i_8 a, simd_v16i_8 b){ return _mm
 static inline simd_v32i_4 simd_mul_i32(simd_v32i_4 a, simd_v32i_4 b){ return _mm_mullo_epi32(a, b); }
 static inline simd_v32f_4 simd_mul_f32(simd_v32f_4 a, simd_v32f_4 b){ return _mm_mul_ps(a, b); }
 
+static inline simd_v16u_8 simd_mulhi_u16(simd_v16u_8 a, simd_v16u_8 b){ return _mm_mulhi_epu16(a, b); }
+static inline simd_v8u_16  simd_avg_u8  (simd_v8u_16 a, simd_v8u_16 b){ return _mm_avg_epu8(a, b); }
+
 #elif defined(SIMD_ARCH_NEON)
 static inline simd_v8u_16 simd_add_u8(simd_v8u_16 a, simd_v8u_16 b){ return vaddq_u8(a, b); }
 static inline simd_v8i_16 simd_add_i8(simd_v8i_16 a, simd_v8i_16 b){ return vaddq_s8(a, b); }
@@ -774,6 +777,14 @@ static inline simd_v16i_8 simd_mul_i16(simd_v16i_8 a, simd_v16i_8 b){ return vmu
 static inline simd_v32i_4 simd_mul_i32(simd_v32i_4 a, simd_v32i_4 b){ return vmulq_s32(a, b); }
 static inline simd_v32f_4 simd_mul_f32(simd_v32f_4 a, simd_v32f_4 b){ return vmulq_f32(a, b); }
 
+static inline simd_v16u_8 simd_mulhi_u16(simd_v16u_8 a, simd_v16u_8 b)
+{
+    uint32x4_t lo = vmull_u16(vget_low_u16(a), vget_low_u16(b));
+    uint32x4_t hi = vmull_u16(vget_high_u16(a), vget_high_u16(b));
+    return vcombine_u16(vshrn_n_u32(lo, 16), vshrn_n_u32(hi, 16));
+}
+static inline simd_v8u_16 simd_avg_u8(simd_v8u_16 a, simd_v8u_16 b){ return vrhaddq_u8(a, b); }
+
 #else
 static inline simd_v8u_16 simd_add_u8(simd_v8u_16 a, simd_v8u_16 b){ simd_v8u_16 r; int i; for(i=0;i<SIMD_LANES_U8;i++) r.d[i]=(uint8_t)(a.d[i]+b.d[i]); return r; }
 static inline simd_v8i_16 simd_add_i8(simd_v8i_16 a, simd_v8i_16 b){ simd_v8i_16 r; int i; for(i=0;i<SIMD_LANES_U8;i++) r.d[i]=(int8_t)((uint8_t)a.d[i]+(uint8_t)b.d[i]); return r; }
@@ -786,6 +797,9 @@ static inline simd_v16u_8 simd_mul_u16(simd_v16u_8 a, simd_v16u_8 b){ simd_v16u_
 static inline simd_v16i_8 simd_mul_i16(simd_v16i_8 a, simd_v16i_8 b){ simd_v16i_8 r; int i; for(i=0;i<SIMD_LANES_U16;i++) r.d[i]=(int16_t)((uint32_t)(uint16_t)a.d[i]*(uint32_t)(uint16_t)b.d[i]); return r; }
 static inline simd_v32i_4 simd_mul_i32(simd_v32i_4 a, simd_v32i_4 b){ simd_v32i_4 r; int i; for(i=0;i<SIMD_LANES_I32;i++) r.d[i]=(int32_t)((uint32_t)a.d[i]*(uint32_t)b.d[i]); return r; }
 static inline simd_v32f_4 simd_mul_f32(simd_v32f_4 a, simd_v32f_4 b){ simd_v32f_4 r; int i; for(i=0;i<SIMD_LANES_F32;i++) r.d[i]=a.d[i]*b.d[i]; return r; }
+
+static inline simd_v16u_8 simd_mulhi_u16(simd_v16u_8 a, simd_v16u_8 b){ simd_v16u_8 r; int i; for(i=0;i<SIMD_LANES_U16;i++) r.d[i]=(uint16_t)(((uint32_t)a.d[i]*(uint32_t)b.d[i])>>16); return r; }
+static inline simd_v8u_16  simd_avg_u8  (simd_v8u_16 a, simd_v8u_16 b){ simd_v8u_16 r; int i; for(i=0;i<SIMD_LANES_U8;i++) r.d[i]=(uint8_t)(((unsigned)a.d[i]+(unsigned)b.d[i]+1u)>>1); return r; }
 #endif
 
 /* ============================================================
@@ -798,6 +812,20 @@ static inline simd_v16u_8 simd_cmp_eq_u16(simd_v16u_8 a, simd_v16u_8 b){ return 
 static inline simd_v16i_8 simd_cmp_eq_i16(simd_v16i_8 a, simd_v16i_8 b){ return _mm_cmpeq_epi16(a, b); }
 static inline simd_v32i_4 simd_cmp_eq_i32(simd_v32i_4 a, simd_v32i_4 b){ return _mm_cmpeq_epi32(a, b); }
 
+static inline simd_v8u_16 simd_cmpgt_u8(simd_v8u_16 a, simd_v8u_16 b)
+{
+    __m128i bias = _mm_set1_epi8((char)0x80);
+    return _mm_cmpgt_epi8(_mm_xor_si128(a, bias), _mm_xor_si128(b, bias));
+}
+static inline simd_v8i_16 simd_cmpgt_i8 (simd_v8i_16 a, simd_v8i_16 b){ return _mm_cmpgt_epi8(a, b); }
+static inline simd_v16u_8 simd_cmpgt_u16(simd_v16u_8 a, simd_v16u_8 b)
+{
+    __m128i bias = _mm_set1_epi16((short)0x8000);
+    return _mm_cmpgt_epi16(_mm_xor_si128(a, bias), _mm_xor_si128(b, bias));
+}
+static inline simd_v16i_8 simd_cmpgt_i16(simd_v16i_8 a, simd_v16i_8 b){ return _mm_cmpgt_epi16(a, b); }
+static inline simd_v32i_4 simd_cmpgt_i32(simd_v32i_4 a, simd_v32i_4 b){ return _mm_cmpgt_epi32(a, b); }
+
 #elif defined(SIMD_ARCH_NEON)
 static inline simd_v8u_16 simd_cmp_eq_u8 (simd_v8u_16 a, simd_v8u_16 b){ return vceqq_u8(a, b); }
 static inline simd_v8i_16 simd_cmp_eq_i8 (simd_v8i_16 a, simd_v8i_16 b){ return vreinterpretq_s8_u8(vceqq_s8(a, b)); }
@@ -805,12 +833,24 @@ static inline simd_v16u_8 simd_cmp_eq_u16(simd_v16u_8 a, simd_v16u_8 b){ return 
 static inline simd_v16i_8 simd_cmp_eq_i16(simd_v16i_8 a, simd_v16i_8 b){ return vreinterpretq_s16_u16(vceqq_s16(a, b)); }
 static inline simd_v32i_4 simd_cmp_eq_i32(simd_v32i_4 a, simd_v32i_4 b){ return vreinterpretq_s32_u32(vceqq_s32(a, b)); }
 
+static inline simd_v8u_16 simd_cmpgt_u8 (simd_v8u_16 a, simd_v8u_16 b){ return vcgtq_u8(a, b); }
+static inline simd_v8i_16 simd_cmpgt_i8 (simd_v8i_16 a, simd_v8i_16 b){ return vreinterpretq_s8_u8(vcgtq_s8(a, b)); }
+static inline simd_v16u_8 simd_cmpgt_u16(simd_v16u_8 a, simd_v16u_8 b){ return vcgtq_u16(a, b); }
+static inline simd_v16i_8 simd_cmpgt_i16(simd_v16i_8 a, simd_v16i_8 b){ return vreinterpretq_s16_u16(vcgtq_s16(a, b)); }
+static inline simd_v32i_4 simd_cmpgt_i32(simd_v32i_4 a, simd_v32i_4 b){ return vreinterpretq_s32_u32(vcgtq_s32(a, b)); }
+
 #else
 static inline simd_v8u_16 simd_cmp_eq_u8 (simd_v8u_16 a, simd_v8u_16 b){ simd_v8u_16 r; int i; for(i=0;i<SIMD_LANES_U8;i++) r.d[i]=(a.d[i]==b.d[i])?0xFF:0x00; return r; }
 static inline simd_v8i_16 simd_cmp_eq_i8 (simd_v8i_16 a, simd_v8i_16 b){ simd_v8i_16 r; int i; for(i=0;i<SIMD_LANES_U8;i++) r.d[i]=(a.d[i]==b.d[i])?(int8_t)-1:0; return r; }
 static inline simd_v16u_8 simd_cmp_eq_u16(simd_v16u_8 a, simd_v16u_8 b){ simd_v16u_8 r; int i; for(i=0;i<SIMD_LANES_U16;i++) r.d[i]=(a.d[i]==b.d[i])?0xFFFF:0x0000; return r; }
 static inline simd_v16i_8 simd_cmp_eq_i16(simd_v16i_8 a, simd_v16i_8 b){ simd_v16i_8 r; int i; for(i=0;i<SIMD_LANES_U16;i++) r.d[i]=(a.d[i]==b.d[i])?(int16_t)-1:0; return r; }
 static inline simd_v32i_4 simd_cmp_eq_i32(simd_v32i_4 a, simd_v32i_4 b){ simd_v32i_4 r; int i; for(i=0;i<SIMD_LANES_I32;i++) r.d[i]=(a.d[i]==b.d[i])?-1:0; return r; }
+
+static inline simd_v8u_16 simd_cmpgt_u8 (simd_v8u_16 a, simd_v8u_16 b){ simd_v8u_16 r; int i; for(i=0;i<SIMD_LANES_U8;i++) r.d[i]=(a.d[i]>b.d[i])?0xFF:0x00; return r; }
+static inline simd_v8i_16 simd_cmpgt_i8 (simd_v8i_16 a, simd_v8i_16 b){ simd_v8i_16 r; int i; for(i=0;i<SIMD_LANES_U8;i++) r.d[i]=(a.d[i]>b.d[i])?(int8_t)-1:0; return r; }
+static inline simd_v16u_8 simd_cmpgt_u16(simd_v16u_8 a, simd_v16u_8 b){ simd_v16u_8 r; int i; for(i=0;i<SIMD_LANES_U16;i++) r.d[i]=(a.d[i]>b.d[i])?0xFFFF:0x0000; return r; }
+static inline simd_v16i_8 simd_cmpgt_i16(simd_v16i_8 a, simd_v16i_8 b){ simd_v16i_8 r; int i; for(i=0;i<SIMD_LANES_U16;i++) r.d[i]=(a.d[i]>b.d[i])?(int16_t)-1:0; return r; }
+static inline simd_v32i_4 simd_cmpgt_i32(simd_v32i_4 a, simd_v32i_4 b){ simd_v32i_4 r; int i; for(i=0;i<SIMD_LANES_I32;i++) r.d[i]=(a.d[i]>b.d[i])?-1:0; return r; }
 #endif
 
 /* ============================================================
@@ -849,12 +889,18 @@ static inline simd_v32i_4 simd_select_i32(simd_v32i_4 m, simd_v32i_4 a, simd_v32
 static inline simd_v8u_16 simd_shuffle_u8(simd_v8u_16 a, simd_v8u_16 mask)
 { return _mm_shuffle_epi8(a, mask); }
 
+static inline simd_v8u_16 simd_unpacklo_u8(simd_v8u_16 a, simd_v8u_16 b){ return _mm_unpacklo_epi8(a, b); }
+static inline simd_v8u_16 simd_unpackhi_u8(simd_v8u_16 a, simd_v8u_16 b){ return _mm_unpackhi_epi8(a, b); }
+
 #elif defined(SIMD_ARCH_NEON)
 static inline simd_v8u_16 simd_shuffle_u8(simd_v8u_16 a, simd_v8u_16 mask)
 {
     uint8x16_t idx = vandq_u8(mask, vdupq_n_u8(0x8f));
     return vqtbl1q_u8(a, idx);
 }
+
+static inline simd_v8u_16 simd_unpacklo_u8(simd_v8u_16 a, simd_v8u_16 b){ return vzip1q_u8(a, b); }
+static inline simd_v8u_16 simd_unpackhi_u8(simd_v8u_16 a, simd_v8u_16 b){ return vzip2q_u8(a, b); }
 
 #else
 static inline simd_v8u_16 simd_shuffle_u8(simd_v8u_16 a, simd_v8u_16 mask)
@@ -865,6 +911,19 @@ static inline simd_v8u_16 simd_shuffle_u8(simd_v8u_16 a, simd_v8u_16 mask)
         if (m & 0x80) r.d[i] = 0;
         else          r.d[i] = a.d[m & 0x0F];
     }
+    return r;
+}
+
+static inline simd_v8u_16 simd_unpacklo_u8(simd_v8u_16 a, simd_v8u_16 b)
+{
+    simd_v8u_16 r; int i;
+    for (i = 0; i < 8; i++) { r.d[2*i] = a.d[i]; r.d[2*i+1] = b.d[i]; }
+    return r;
+}
+static inline simd_v8u_16 simd_unpackhi_u8(simd_v8u_16 a, simd_v8u_16 b)
+{
+    simd_v8u_16 r; int i;
+    for (i = 0; i < 8; i++) { r.d[2*i] = a.d[8+i]; r.d[2*i+1] = b.d[8+i]; }
     return r;
 }
 #endif
@@ -1026,6 +1085,58 @@ static inline simd_v8u_16 simd_subs_u8(simd_v8u_16 a, simd_v8u_16 b){ simd_v8u_1
 static inline simd_v8i_16 simd_subs_i8(simd_v8i_16 a, simd_v8i_16 b){ simd_v8i_16 r; int i; for(i=0;i<SIMD_LANES_U8;i++){ int s=(int)a.d[i]-(int)b.d[i]; r.d[i]=(int8_t)(s>127?127:(s<-128?-128:s)); } return r; }
 static inline simd_v16u_8 simd_subs_u16(simd_v16u_8 a, simd_v16u_8 b){ simd_v16u_8 r; int i; for(i=0;i<SIMD_LANES_U16;i++){ r.d[i]=(uint16_t)(a.d[i]>b.d[i]?(a.d[i]-b.d[i]):0); } return r; }
 static inline simd_v16i_8 simd_subs_i16(simd_v16i_8 a, simd_v16i_8 b){ simd_v16i_8 r; int i; for(i=0;i<SIMD_LANES_U16;i++){ int s=(int)a.d[i]-(int)b.d[i]; r.d[i]=(int16_t)(s>32767?32767:(s<-32768?-32768:s)); } return r; }
+#endif
+
+/* ============================================================
+ * Mixed-sign byte operations (SSSE3-style)
+ *
+ * maddubs_u8: unsigned bytes * signed bytes, adjacent pairs summed
+ * into saturated int16 lanes.  packus_i16: two signed int16 vectors
+ * saturated into unsigned bytes (low 8 from a, high 8 from b).
+ * ============================================================ */
+#if defined(SIMD_ARCH_X86)
+static inline simd_v16i_8 simd_maddubs_u8(simd_v8u_16 a, simd_v8i_16 b){ return _mm_maddubs_epi16(a, b); }
+static inline simd_v8u_16 simd_packus_i16(simd_v16i_8 a, simd_v16i_8 b){ return _mm_packus_epi16(a, b); }
+
+#elif defined(SIMD_ARCH_NEON)
+static inline simd_v16i_8 simd_maddubs_u8(simd_v8u_16 a, simd_v8i_16 b)
+{
+    int16x8_t alo = vreinterpretq_s16_u16(vmovl_u8(vget_low_u8(a)));
+    int16x8_t ahi = vreinterpretq_s16_u16(vmovl_u8(vget_high_u8(a)));
+    int16x8_t blo = vmovl_s8(vget_low_s8(b));
+    int16x8_t bhi = vmovl_s8(vget_high_s8(b));
+    int32x4_t p0 = vmull_s16(vget_low_s16(alo),  vget_low_s16(blo));
+    int32x4_t p1 = vmull_s16(vget_high_s16(alo), vget_high_s16(blo));
+    int32x4_t p2 = vmull_s16(vget_low_s16(ahi),  vget_low_s16(bhi));
+    int32x4_t p3 = vmull_s16(vget_high_s16(ahi), vget_high_s16(bhi));
+    return vcombine_s16(vqmovn_s32(vpaddq_s32(p0, p1)),
+                        vqmovn_s32(vpaddq_s32(p2, p3)));
+}
+static inline simd_v8u_16 simd_packus_i16(simd_v16i_8 a, simd_v16i_8 b)
+{
+    return vcombine_u8(vqmovun_s16(a), vqmovun_s16(b));
+}
+
+#else
+static inline simd_v16i_8 simd_maddubs_u8(simd_v8u_16 a, simd_v8i_16 b)
+{
+    simd_v16i_8 r; int i;
+    for (i = 0; i < SIMD_LANES_U16; i++) {
+        int s = (int)a.d[2*i] * (int)b.d[2*i] + (int)a.d[2*i+1] * (int)b.d[2*i+1];
+        r.d[i] = (int16_t)(s > 32767 ? 32767 : (s < -32768 ? -32768 : s));
+    }
+    return r;
+}
+static inline simd_v8u_16 simd_packus_i16(simd_v16i_8 a, simd_v16i_8 b)
+{
+    simd_v8u_16 r; int i;
+    for (i = 0; i < 8; i++) {
+        int va = a.d[i], vb = b.d[i];
+        r.d[i]     = (uint8_t)(va < 0 ? 0 : (va > 255 ? 255 : va));
+        r.d[i + 8] = (uint8_t)(vb < 0 ? 0 : (vb > 255 ? 255 : vb));
+    }
+    return r;
+}
 #endif
 
 /* ============================================================
