@@ -68,9 +68,13 @@ SVE 的 `svuint8_t` / `svint32_t` / `svfloat32_t` 是 **sizeless** 类型：
 | stream store | **强** | `svstnt1` 非临时 predicated store；比 NEON2 的普通 store 更接近 x86 `vmovntdq` 语义 |
 | packus_i16 | **中** | SVE2 saturating narrow（`svqxtunb/svqxtunt` 一类）可做，但 per-128-lane 输出布局需要 permute |
 | shuffle_u8 | **中/弱** | `svtbl`/`svtbl2` 是全向量表查找；对 32B 单表很强，但当前语义是 per-128-lane，需要索引加半偏移和掩码，失去“一条指令”优势 |
-| maddubs_u8 | **中/弱** | SVE2 dot-product 输出 32-bit，和“相邻对求和后饱和到 int16”的布局/饱和语义不一致，需要额外窄化/重排 |
-| sad_u8 | **弱** | SVE 有 `svabd` 和归约，但需要每 8 字节分段的 4 个 u64 结果；整向量归约不匹配，分段重排成本高 |
+| maddubs_u8 | **中/强（I8MM 已覆盖）** | I8MM 的 `vusdotq_s32` 已在 NEON2 路径覆盖；SVE2 dot-product 类似，额外收益主要来自 predication/更宽 VL，不是布局 |
+| sad_u8 | **强/中（DotProd 已覆盖）** | DotProd 的 `vdotq_u32` 已在 NEON2 路径覆盖；SVE2 归约可做，但不是必需 |
 | movemask_u8 | **弱** | SVE 没有直接 movemask；predicate 转 32-bit 位图需要 `svbrka/svbrkb` + 计数/权重/归约，仍是一串指令，未必优于 NEON2 |
+
+DotProd/I8MM 已经把 `sad_u8` 和 `maddubs_u8` 的主要缺口补到 B 类；SVE2 的
+剩余价值主要在 predicated load/store、stream store、hsum、mulhi、madd_i16、
+select/cmp，而不是这两个布局算子。
 | lane access | **中** | `svlasta`/`svlastb` 适合首/末有效 lane；任意 lane 需要 table/dup+last，不是强项 |
 
 ## 5. 建议的验证顺序
@@ -78,11 +82,11 @@ SVE 的 `svuint8_t` / `svint32_t` / `svfloat32_t` 是 **sizeless** 类型：
 1. **类型可行性**：用 `arm_sve_vector_bits(256)` 定义
    `simd256_v8u_32` 等类型，验证 `sizeof == 32`、struct 成员、按值
    传参和 C++17 编译。
-2. **首批算子**：partial load/store、hsum、mulhi_u16、madd_i16、
-   select/cmp、add/sub/bitwise/shifts。这些不依赖 per-128-lane 重排，
-   最能体现 SVE2 的 predication 和归约优势。
-3. **布局敏感算子**：shuffle_u8、packus_i16、maddubs_u8、sad_u8、
-   movemask_u8。先用小原型量指令数，再决定是否纳入。
+2. **首批算子**：partial load/store、stream store、hsum、mulhi_u16、
+   madd_i16、select/cmp、add/sub/bitwise/shifts。`sad_u8`/`maddubs_u8`
+   已由 DotProd/I8MM 覆盖，SVE2 不作为首批目标。
+3. **布局敏感算子**：shuffle_u8、packus_i16、movemask_u8。先用小原型
+   量指令数，再决定是否纳入。
 4. **性能门槛**：在真实 SVE2 硬件上测；qemu 只做正确性，不做性能
    门槛。用“每 32B 指令数 + 同架构 SVE2 vs NEON2 吞吐”比较，而不是
    跨架构 wall-clock。
@@ -95,8 +99,10 @@ SVE 的 `svuint8_t` / `svint32_t` / `svfloat32_t` 是 **sizeless** 类型：
 值得做原型，但不建议现在把它作为 `ccsimd2.h` 的默认 AArch64 路径：
 
 - 对 full-width、predicated、归约类算子，SVE2 有明确优化空间；
-- 对 per-128-lane、movemask、sad、maddubs 这类布局绑定算子，收益
-  不确定，可能需要额外 permute，反而弱于 NEON2；
+- `sad_u8`/`maddubs_u8` 已由 DotProd/I8MM 覆盖到 B 类，SVE2 不再是
+  这两个算子的优先项；
+- movemask 和 per-128-lane 布局算子仍不确定，可能需要额外 permute，
+  反而弱于 NEON2；
 - 类型契约（固定 32B vs scalable）和运行时可用性是两个硬约束，必须
   先解决，否则会破坏 `simd256_*` 的稳定 API。
 

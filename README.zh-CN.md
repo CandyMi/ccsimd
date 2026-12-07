@@ -18,7 +18,9 @@
 | `ccsimd2.h` | 256 位 | x86 AVX2、AArch64 NEON（2×128） |
 
 在没有 AVX2 或 AArch64 NEON 时包含 `ccsimd2.h` 会按设计直接编译报错。
-需要可移植的 128 位回退时请使用 `ccsimd.h`。
+需要可移植的 128 位回退时请使用 `ccsimd.h`。AArch64 构建可以通过
+`-march=armv8.2-a+dotprod+i8mm` 为 `sad_u8` 和 `maddubs_u8` 启用
+DotProd/I8MM 快速路径；详见 [API2.md](API2.md)。
 
 ## 快速开始
 

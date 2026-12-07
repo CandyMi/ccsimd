@@ -19,6 +19,8 @@ AArch64 NEON as two 128-bit halves.  There is no scalar fallback for 256-bit.
 
 Including `ccsimd2.h` without AVX2 or AArch64 NEON is a compile error by
 design.  Use `ccsimd.h` when a portable 128-bit fallback is required.
+AArch64 builds can opt into DotProd/I8MM fast paths for `sad_u8` and
+`maddubs_u8` with `-march=armv8.2-a+dotprod+i8mm`; see [API2.md](API2.md).
 
 ## Quick start
 

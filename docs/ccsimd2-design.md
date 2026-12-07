@@ -167,21 +167,36 @@ Phase 1 不提供 256-bit lane access；下面的说明用于后续阶段。
 - x86 AVX2 的常量提取使用 `_mm256_extract_epi8/16/32/64` /
   `_mm256_insert_*`；NEON2 先选 half，再用 `vgetq_lane` / `vsetq_lane`。
 
+### 5.6 NEON2 + DotProd / I8MM（可选）
+
+- `sad_u8`：定义 `__ARM_FEATURE_DOTPROD` 时使用 `vdotq_u32` +
+  `vpadd_u32`，保持 4×u64 布局；否则使用现有 NEON 实现。
+- `maddubs_u8`：定义 `__ARM_FEATURE_MATMUL_INT8`（I8MM）时用
+  `vzip*` 把字节与 0 交错，再用 `vusdotq_s32` + `vqmovn_s32`；
+  否则使用现有 NEON 实现。
+- 两者都是编译期选择，public API 和结果不变；`simd256_priv_*` 辅助
+  函数不参与 `check_api2.sh` 的公共符号比较。
+- `movemask_u8` 没有 DotProd/I8MM 等价指令，保持 C 类。
+- CI：`ci-arm64.yml` 在 baseline 构建之外追加
+  `-march=armv8.2-a+dotprod+i8mm` 构建，并用 qemu `-cpu max` 运行
+  `test2`，覆盖两条快速路径。
+
 ## 6. 性能分级
 
 | 等级 | 算子 | 承诺 |
 |---|---|---|
 | **A** | load/store（unaligned/aligned/partial）、set1、add/sub/mul/min/max/abs/adds/subs、bitwise、shifts、cmp、avg、mulhi、hsum | NEON2 每 32B 指令数 ≤2× AVX2；同架构 256 vs 128 吞吐 ≥1.5× |
-| **B** | select、shuffle_u8、unpack、packus、lane access | ≤4×；`API2.md` 标注 |
-| **C** | maddubs_u8、sad_u8、movemask_u8、permutevar8x32、lookup_u8 | 不承诺倍数；标注“NEON2 慢路径，不建议热路径” |
+| **B** | select、shuffle_u8、unpack、packus、lane access、`sad_u8`（DotProd）、`maddubs_u8`（I8MM） | ≤4×；`API2.md` 标注 |
+| **C** | `maddubs_u8` / `sad_u8`（baseline NEON2）、movemask_u8、permutevar8x32、lookup_u8 | 不承诺倍数；标注“NEON2 慢路径，不建议热路径” |
 
-已知 C 类估算（需 bench 实测并写入 `API2.md`）：
+已知 C 类估算（需 bench 实测并写入 `API2.md`；指令数按 128-bit half
+估算，256-bit 为两倍）：
 
-| 算子 | AVX2 | NEON2 | 估算比例 |
+| 算子 | AVX2 | NEON2 baseline | DotProd/I8MM |
 |---|---:|---:|---:|
-| maddubs_u8 | 1 条（2 uop） | ~20 条 | 7–10× |
-| sad_u8 | 1 条（2 uop） | ~10–12 条 | 5–6× |
-| movemask_u8 | 1 条（2–3 uop） | ~16–18 条 | 6–9× |
+| maddubs_u8 | 1 条（2 uop） | ~13 条 | ~9 条（I8MM） |
+| sad_u8 | 1 条（2 uop） | ~7 条 | ~4 条（DotProd） |
+| movemask_u8 | 1 条（2–3 uop） | ~8 条 | 同 baseline |
 
 验收方法：
 

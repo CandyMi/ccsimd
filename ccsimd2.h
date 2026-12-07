@@ -627,8 +627,48 @@ static inline simd256_v32i_8 simd256_madd_i16(simd256_v16i_16 a, simd256_v16i_16
 static inline simd256_v64u_4 simd256_sad_u8(simd256_v8u_32 a, simd256_v8u_32 b)
 { return _mm256_sad_epu8(a, b); }
 #else
+#if defined(__ARM_FEATURE_MATMUL_INT8)
+/* I8MM: unsigned x signed dot product.  Interleave each byte with zero so
+ * every 32-bit dot lane sums exactly one adjacent byte pair; vqmovn_s32
+ * provides the int16 saturation required by maddubs_u8. */
+static inline simd_v16i_8 simd256_priv_maddubs_u8_i8mm(uint8x16_t a, int8x16_t b)
+{
+    uint8x16_t zero_u8 = vdupq_n_u8(0);
+    int8x16_t zero_s8 = vdupq_n_s8(0);
+    int32x4_t lo = vusdotq_s32(vdupq_n_s32(0),
+                               vzip1q_u8(a, zero_u8),
+                               vzip1q_s8(b, zero_s8));
+    int32x4_t hi = vusdotq_s32(vdupq_n_s32(0),
+                               vzip2q_u8(a, zero_u8),
+                               vzip2q_s8(b, zero_s8));
+    return vcombine_s16(vqmovn_s32(lo), vqmovn_s32(hi));
+}
+#endif
+
+#if defined(__ARM_FEATURE_DOTPROD)
+/* DotProd: vdotq_u32 gives four 4-byte sums; vpadd_u32 combines them into
+ * the two 8-byte sums expected by the sad_u8 layout. */
+static inline uint64x2_t simd256_priv_sad_u8_dotprod(uint8x16_t a, uint8x16_t b)
+{
+    uint8x16_t d = vabdq_u8(a, b);
+    uint32x4_t s = vdotq_u32(vdupq_n_u32(0), d, vdupq_n_u8(1));
+    uint32x2_t pair = vpadd_u32(vget_low_u32(s), vget_high_u32(s));
+    return vmovl_u32(pair);
+}
+#endif
+
 static inline simd256_v16i_16 simd256_maddubs_u8(simd256_v8u_32 a, simd256_v8i_32 b)
-{ simd256_v16i_16 r; r.lo = simd_maddubs_u8(a.lo, b.lo); r.hi = simd_maddubs_u8(a.hi, b.hi); return r; }
+{
+    simd256_v16i_16 r;
+#if defined(__ARM_FEATURE_MATMUL_INT8)
+    r.lo = simd256_priv_maddubs_u8_i8mm(a.lo, b.lo);
+    r.hi = simd256_priv_maddubs_u8_i8mm(a.hi, b.hi);
+#else
+    r.lo = simd_maddubs_u8(a.lo, b.lo);
+    r.hi = simd_maddubs_u8(a.hi, b.hi);
+#endif
+    return r;
+}
 static inline simd256_v8u_32 simd256_packus_i16(simd256_v16i_16 a, simd256_v16i_16 b)
 { simd256_v8u_32 r; r.lo = simd_packus_i16(a.lo, b.lo); r.hi = simd_packus_i16(a.hi, b.hi); return r; }
 static inline simd256_v32i_8 simd256_madd_i16(simd256_v16i_16 a, simd256_v16i_16 b)
@@ -636,8 +676,13 @@ static inline simd256_v32i_8 simd256_madd_i16(simd256_v16i_16 a, simd256_v16i_16
 static inline simd256_v64u_4 simd256_sad_u8(simd256_v8u_32 a, simd256_v8u_32 b)
 {
     simd256_v64u_4 r;
+#if defined(__ARM_FEATURE_DOTPROD)
+    r.lo = simd256_priv_sad_u8_dotprod(a.lo, b.lo);
+    r.hi = simd256_priv_sad_u8_dotprod(a.hi, b.hi);
+#else
     r.lo = vreinterpretq_u64_u16(simd_sad_u8(a.lo, b.lo));
     r.hi = vreinterpretq_u64_u16(simd_sad_u8(a.hi, b.hi));
+#endif
     return r;
 }
 #endif

@@ -41,6 +41,18 @@ jobs:
           else
             qemu-aarch64 -cpu max -L /usr/aarch64-linux-gnu "$exe2" --no-bench
           fi
+
+          # Rebuild with DotProd + I8MM to exercise the optional NEON2
+          # fast paths (sad_u8 and maddubs_u8).
+          make -C build config=release_arm64 clean
+          make -C build config=release_arm64 CC=aarch64-linux-gnu-gcc \
+               CFLAGS="-Werror -march=armv8.2-a+dotprod+i8mm" LDFLAGS=-static
+          exe3=$(find bin -type f -name 'ccsimd-test2' | head -n 1)
+          if command -v qemu-aarch64-static >/dev/null 2>&1; then
+            qemu-aarch64-static -cpu max "$exe3" --no-bench
+          else
+            qemu-aarch64 -cpu max -L /usr/aarch64-linux-gnu "$exe3" --no-bench
+          fi
       - name: Upload ARM64 benchmark output
         uses: actions/upload-artifact@v4
         with:

@@ -31,7 +31,7 @@ build_obj() {
 
 funcs() {
     nm -a "$1" | awk '$2 ~ /^[tT]$/ {print $3}' | sed 's/^_//' |
-        grep '^simd256_' | LC_ALL=C sort -u
+        grep '^simd256_' | grep -v '^simd256_priv_' | LC_ALL=C sort -u
 }
 
 macros() {

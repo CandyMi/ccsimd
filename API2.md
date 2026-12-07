@@ -159,8 +159,18 @@ binary; ratios are per 32 bytes.
 | Class | Operators | Contract |
 |---|---|---|
 | **A** | load/store, set1, add/sub/mul/min/max/abs/adds/subs, bitwise, shifts, cmp, avg, mulhi, hsum | NEON2 per-32B instruction count ≤2× AVX2; same-arch 256 vs 128 throughput ≥1.5× |
-| **B** | select, shuffle_u8, unpack, packus | ≤4×; documented |
-| **C** | maddubs_u8, sad_u8, movemask_u8 | no ratio promise; NEON2 slow paths (estimated 5–10×) |
+| **B** | select, shuffle_u8, unpack, packus, `sad_u8` (DotProd), `maddubs_u8` (I8MM) | ≤4×; documented |
+| **C** | `maddubs_u8` / `sad_u8` on baseline NEON2; movemask_u8 | no ratio promise; NEON2 slow paths (estimated 5–10×) |
+
+On AArch64, two optional NEON2 fast paths are selected at compile time:
+
+- `sad_u8` uses `vdotq_u32` when `__ARM_FEATURE_DOTPROD` is defined.
+- `maddubs_u8` uses `vusdotq_s32` when `__ARM_FEATURE_MATMUL_INT8` (I8MM)
+  is defined.
+
+These move both operators from C to B (estimated 2–4× vs AVX2).  Build with
+`-march=armv8.2-a+dotprod+i8mm` (or an Armv8.6+ default) to enable them.
+`movemask_u8` has no DotProd/I8MM equivalent and stays in C.
 
 Measured x86_64 examples (256-bit `ns/vec`, 32 bytes):
 
@@ -192,6 +202,10 @@ cc -std=c11 -O2 your_256bit_file.c               # AArch64 (NEON baseline)
 
 MSVC x64 uses `/arch:AVX2`.  `ccsimd2.h` includes `ccsimd.h`; the 128-bit
 layer remains the reference for the per-half semantics.
+
+On AArch64, `-march=armv8.2-a+dotprod+i8mm` enables the optional `sad_u8`
+and `maddubs_u8` fast paths.  Without those features the baseline NEON2
+implementations are used; the public API and results are unchanged.
 
 ## Tests
 

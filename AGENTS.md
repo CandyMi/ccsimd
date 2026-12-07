@@ -127,8 +127,14 @@ typedefs over native intrinsics, so raw intrinsics remain usable.
   `hsum128(lo) + hsum128(hi)`; shifts take a runtime count below the element
   width.
 - Keep the performance classes in `API2.md` up to date: A (core), B
-  (select/shuffle/unpack/packus) and C (maddubs/sad/movemask, NEON2 slow
-  paths).
+  (select/shuffle/unpack/packus, `sad_u8` with DotProd, `maddubs_u8` with
+  I8MM) and C (baseline NEON2 `sad_u8`/`maddubs_u8`, `movemask_u8`).
+- NEON2 has two optional compile-time fast paths: `__ARM_FEATURE_DOTPROD`
+  uses `vdotq_u32` for `sad_u8`; `__ARM_FEATURE_MATMUL_INT8` (I8MM) uses
+  `vusdotq_s32` for `maddubs_u8`.  Keep the baseline fallback and exercise
+  both with `-march=armv8.2-a+dotprod+i8mm` plus qemu `-cpu max`.
+- Private helpers use the `simd256_priv_` prefix and are excluded from
+  `tools/check_api2.sh`; they are not part of the public API surface.
 - Any new 256-bit operator needs differential tests in `test2.c`, an
   ASan/UBSan run, and compile checks for x86_64 AVX2 and AArch64 NEON.
 
@@ -143,6 +149,11 @@ typedefs over native intrinsics, so raw intrinsics remain usable.
 - Benchmarks are order-of-magnitude indicators, not end-to-end speed-ups;
   scalar builds may be auto-vectorized, and qemu ARM64 timings are not a
   performance gate.  Measure NEON2 on real AArch64 hardware.
+- The ARM64 CI builds both the baseline and
+  `-march=armv8.2-a+dotprod+i8mm`; the optimized run must print the
+  `NEON2: dotprod path enabled` / `NEON2: i8mm path enabled` lines and pass
+  `test2` (including the `maddubs_u8` saturation and `sad_u8` known-value
+  cases).
 - CI must pass on Windows (MSVC/MinGW/clang), Ubuntu (x86_64/ARM64) and
   FreeBSD. macOS is intentionally out of scope.
 

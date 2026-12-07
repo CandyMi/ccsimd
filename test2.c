@@ -426,6 +426,12 @@ static void test2_runtime_detect(void)
 
     CHECK(avx2 == 0 || avx2 == 1, "runtime avx2 boolean");
     CHECK(neon2 == 0 || neon2 == 1, "runtime neon2 boolean");
+#if defined(__ARM_FEATURE_DOTPROD)
+    printf("NEON2: dotprod path enabled\n");
+#endif
+#if defined(__ARM_FEATURE_MATMUL_INT8)
+    printf("NEON2: i8mm path enabled\n");
+#endif
 #if defined(SIMD256_ARCH_AVX2)
     CHECK(avx2 == 1, "AVX2 backend requires runtime AVX2");
 #endif
@@ -765,6 +771,28 @@ static void test2_mixed(void)
         simd_store_u16(hi, simd_sad_u8(simd_load_u8(a + 16), simd_load_u8(b + 16)));
         r[0] = lo[0]; r[1] = lo[4]; r[2] = hi[0]; r[3] = hi[4];
         CHECK_MEM(o, r, sizeof o, "sad_u8");
+    }
+    {
+        uint8_t a[32]; int8_t b[32]; int16_t o[16], r[16]; int i, p;
+        for (i = 0; i < 32; i++) a[i] = 255;
+        for (p = 0; p < 16; p++) {
+            b[2 * p] = (p & 1) ? -128 : 127;
+            b[2 * p + 1] = b[2 * p];
+        }
+        simd256_store_i16(o, simd256_maddubs_u8(simd256_load_u8(a), simd256_load_i8(b)));
+        simd_store_i16(r, simd_maddubs_u8(simd_load_u8(a), simd_load_i8(b)));
+        simd_store_i16(r + 8, simd_maddubs_u8(simd_load_u8(a + 16), simd_load_i8(b + 16)));
+        CHECK_MEM(o, r, sizeof o, "maddubs_u8 saturation");
+        for (p = 0; p < 16; p++) {
+            int16_t expect = (p & 1) ? (int16_t)-32768 : (int16_t)32767;
+            CHECK(o[p] == expect, "maddubs_u8 saturation value");
+        }
+    }
+    {
+        uint8_t a[32], b[32]; uint64_t o[4]; int i;
+        for (i = 0; i < 32; i++) { a[i] = 0; b[i] = 255; }
+        simd256_store_u64(o, simd256_sad_u8(simd256_load_u8(a), simd256_load_u8(b)));
+        for (i = 0; i < 4; i++) CHECK(o[i] == 2040, "sad_u8 known value");
     }
 }
 
