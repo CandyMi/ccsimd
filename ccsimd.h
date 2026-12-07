@@ -905,7 +905,7 @@ static inline simd_v8u_16 simd_and_u8   (simd_v8u_16 a, simd_v8u_16 b){ return _
 static inline simd_v8u_16 simd_or_u8    (simd_v8u_16 a, simd_v8u_16 b){ return _mm_or_si128(a, b); }
 static inline simd_v8u_16 simd_xor_u8   (simd_v8u_16 a, simd_v8u_16 b){ return _mm_xor_si128(a, b); }
 static inline simd_v8u_16 simd_andnot_u8(simd_v8u_16 a, simd_v8u_16 b){ return _mm_andnot_si128(b, a); }
-static inline simd_v8u_16 simd_not_u8   (simd_v8u_16 v){ return _mm_xor_si128(v, _mm_set1_epi8((char)0xFF)); }
+static inline simd_v8u_16 simd_not_u8   (simd_v8u_16 v){ return _mm_xor_si128(v, _mm_set1_epi8(-1)); }
 
 #elif defined(SIMD_ARCH_NEON)
 static inline simd_v8u_16 simd_and_u8   (simd_v8u_16 a, simd_v8u_16 b){ return vandq_u8(a, b); }
