@@ -13,13 +13,14 @@ compares the public function and macro sets across all three.
 | `simd_v16u_8` / `simd_v16i_8` | u16 / i16 | 8 |
 | `simd_v32i_4` | i32 | 4 |
 | `simd_v32f_4` | f32 | 4 |
+| `simd_v64i_2` | i64 | 2 |
 
 ## Load / store
 
 ```c
 /* unaligned, full width */
 simd_load_u8,  simd_load_i8,  simd_load_u16, simd_load_i16,
-simd_load_i32, simd_load_f32, simd_store_* (same set)
+simd_load_i32, simd_load_f32, simd_load_i64, simd_store_* (same set)
 
 /* aligned: caller guarantees 16-byte alignment */
 simd_load_*_aligned, simd_store_*_aligned, simd_is_aligned16(ptr)
@@ -29,7 +30,7 @@ simd_load_{u8,u16,i32,f32}_partial, simd_store_*_partial
 /* `_safe` aliases exist for every partial load */
 
 /* broadcast */
-simd_set1_{u8,i8,u16,i16,i32,f32}
+simd_set1_{u8,i8,u16,i16,i32,f32,i64}
 
 /* non-temporal store (x86; regular store elsewhere) */
 simd_store_*_stream, simd_stream_fence()
@@ -43,6 +44,9 @@ simd_sub_{u8,i8,u16,i16,i32,f32}
 simd_mul_{u16,i16,i32,f32}
 simd_mulhi_u16                      /* (a * b) >> 16, unsigned */
 simd_avg_u8                         /* rounded average: (a + b + 1) >> 1 */
+simd_sad_u8                         /* 8-byte absolute-difference sums */
+simd_madd_i16                       /* adjacent i16 products -> i32 lanes */
+simd_add_i64                        /* two i64 lanes, wrap modulo 2^64 */
 
 simd_adds_{u8,i8,u16,i16}           /* saturating */
 simd_subs_{u8,i8,u16,i16}
@@ -81,6 +85,7 @@ simd_movemask_u8                  /* one bit per byte, MSB first */
 
 simd_hsum_i32(simd_v32i_4)        /* horizontal sum -> int32_t */
 simd_hsum_f32(simd_v32f_4)        /* horizontal sum -> float   */
+simd_hsum_i64(simd_v64i_2)        /* horizontal sum -> int64_t */
 ```
 
 ## Mixed-sign byte operations
@@ -92,6 +97,19 @@ simd_maddubs_u8(simd_v8u_16 a, simd_v8i_16 b)  /* a unsigned * b signed,
 simd_packus_i16(simd_v16i_8 a, simd_v16i_8 b)  /* saturate signed int16 to
                                                   uint8; low half from a,
                                                   high half from b */
+```
+
+## Bit reinterpretation
+
+```c
+/* The 128 bits are unchanged; only the element type changes. */
+simd_as_u8_i8,   simd_as_i8_u8
+simd_as_u8_u16,  simd_as_u16_u8
+simd_as_u8_i16,  simd_as_i16_u8
+simd_as_u8_i32,  simd_as_i32_u8
+simd_as_u8_f32,  simd_as_f32_u8
+simd_as_u8_i64,  simd_as_i64_u8
+simd_as_u16_i64, simd_as_i64_u16
 ```
 
 ## Lane access
@@ -139,6 +157,16 @@ compiled with; they stay useful in a scalar build.
 * **`unpacklo_u8`/`unpackhi_u8`** follow the `_mm_unpacklo_epi8` layout:
   `[a0,b0,a1,b1,...]` for the low half and `[a8,b8,a9,b9,...]` for the high
   half.
+* **Bit reinterpretation keeps the 128 bits unchanged.** `simd_as_<to>_<from>`
+  is a no-op on x86, `vreinterpretq_*` on NEON and `memcpy` on scalar; no
+  zero/sign extension happens. It is the glue for code that carries a `u8`
+  bit container into element-typed arithmetic.
+* **`sad_u8`** writes the two 8-byte absolute-difference sums into u16 lanes
+  0 and 4 (the x86 `PSADBW` layout); all other lanes are zero.
+* **`madd_i16`** multiplies adjacent signed 16-bit pairs and adds each pair
+  into a 32-bit lane, wrapping like `PMADDWD`.
+* **`add_i64`** adds 64-bit lanes modulo 2^64; **`hsum_i64`** returns the
+  modulo-2^64 sum of both lanes as `int64_t`.
 * **Integer arithmetic wraps** (two's complement) unless the name contains
   `adds`/`subs` (saturating).
 * `simd_abs_*` of `INT_MIN` returns `INT_MIN`, matching x86 `PABS*` and

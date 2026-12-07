@@ -470,6 +470,155 @@ static void test_maddubs_packus(void) {
     }
 }
 
+static void test_as_casts(void) {
+    uint8_t b[16], out[16];
+    int i, n;
+
+    for (n = 0; n < 64; n++) {
+        for (i = 0; i < 16; i++) b[i] = rnd_u8();
+        simd_v8u_16 u8v = simd_load_u8(b);
+
+        simd_store_u8(out, simd_as_u8_i8(simd_as_i8_u8(u8v)));
+        CHECK_MEM(out, b, 16, "as i8 roundtrip");
+        simd_store_u8(out, simd_as_u8_u16(simd_as_u16_u8(u8v)));
+        CHECK_MEM(out, b, 16, "as u16 roundtrip");
+        simd_store_u8(out, simd_as_u8_i16(simd_as_i16_u8(u8v)));
+        CHECK_MEM(out, b, 16, "as i16 roundtrip");
+        simd_store_u8(out, simd_as_u8_i32(simd_as_i32_u8(u8v)));
+        CHECK_MEM(out, b, 16, "as i32 roundtrip");
+        simd_store_u8(out, simd_as_u8_f32(simd_as_f32_u8(u8v)));
+        CHECK_MEM(out, b, 16, "as f32 roundtrip");
+        simd_store_u8(out, simd_as_u8_i64(simd_as_i64_u8(u8v)));
+        CHECK_MEM(out, b, 16, "as i64 roundtrip");
+        simd_store_u8(out, simd_as_u8_u16(simd_as_u16_i64(
+                              simd_as_i64_u16(simd_as_u16_u8(u8v)))));
+        CHECK_MEM(out, b, 16, "as u16/i64 roundtrip");
+    }
+
+    {
+        int64_t src[2] = { INT64_MIN, INT64_MAX };
+        int64_t dst[2];
+        simd_store_i64(dst, simd_load_i64(src));
+        CHECK_MEM(dst, src, sizeof src, "i64 load/store");
+        simd_store_i64(dst, simd_set1_i64(-42));
+        CHECK(dst[0] == -42 && dst[1] == -42, "set1_i64");
+    }
+}
+
+static void test_adler_helpers(void) {
+    uint8_t  a8[16], b8[16];
+    int16_t  a16[8], b16[8];
+    int64_t  a64[2], b64[2], o64[2];
+    int i, n;
+
+    memset(a8, 0, 16);
+    memset(b8, 0xFF, 16);
+    {
+        uint16_t o[8];
+        simd_store_u16(o, simd_sad_u8(simd_load_u8(a8), simd_load_u8(b8)));
+        CHECK(o[0] == 8 * 255 && o[4] == 8 * 255, "sad_u8 all-max");
+        for (i = 1; i < 4; i++) CHECK(o[i] == 0, "sad_u8 low pad");
+        for (i = 5; i < 8; i++) CHECK(o[i] == 0, "sad_u8 high pad");
+    }
+
+    for (n = 0; n < 64; n++) {
+        uint16_t o[8];
+        uint16_t lo = 0, hi = 0;
+        for (i = 0; i < 16; i++) { a8[i] = rnd_u8(); b8[i] = rnd_u8(); }
+        simd_store_u16(o, simd_sad_u8(simd_load_u8(a8), simd_load_u8(b8)));
+        for (i = 0; i < 8; i++) {
+            lo = (uint16_t)(lo + (uint16_t)abs((int)a8[i] - (int)b8[i]));
+            hi = (uint16_t)(hi + (uint16_t)abs((int)a8[i+8] - (int)b8[i+8]));
+        }
+        CHECK(o[0] == lo && o[4] == hi, "sad_u8 random");
+        for (i = 1; i < 4; i++) CHECK(o[i] == 0, "sad_u8 low pad random");
+        for (i = 5; i < 8; i++) CHECK(o[i] == 0, "sad_u8 high pad random");
+    }
+
+    for (n = 0; n < 64; n++) {
+        int32_t o[4];
+        for (i = 0; i < 8; i++) { a16[i] = (int16_t)rnd_u16(); b16[i] = (int16_t)rnd_u16(); }
+        simd_store_i32(o, simd_madd_i16(simd_load_i16(a16), simd_load_i16(b16)));
+        for (i = 0; i < 4; i++) {
+            int64_t p0 = (int64_t)a16[2*i]     * (int64_t)b16[2*i];
+            int64_t p1 = (int64_t)a16[2*i + 1] * (int64_t)b16[2*i + 1];
+            uint32_t u = (uint32_t)((uint64_t)p0 + (uint64_t)p1);
+            CHECK((uint32_t)o[i] == u, "madd_i16 random");
+        }
+    }
+
+    a64[0] = INT64_MAX; b64[0] = 1;
+    a64[1] = INT64_MIN; b64[1] = -1;
+    simd_store_i64(o64, simd_add_i64(simd_load_i64(a64), simd_load_i64(b64)));
+    CHECK(o64[0] == INT64_MIN && o64[1] == INT64_MAX, "add_i64 boundary");
+
+    for (n = 0; n < 64; n++) {
+        for (i = 0; i < 2; i++) { a64[i] = (int64_t)rnd_u16() << 32 | (int64_t)rnd_u16(); b64[i] = (int64_t)rnd_u16() << 32 | (int64_t)rnd_u16(); }
+        simd_store_i64(o64, simd_add_i64(simd_load_i64(a64), simd_load_i64(b64)));
+        for (i = 0; i < 2; i++)
+            CHECK((uint64_t)o64[i] == (uint64_t)a64[i] + (uint64_t)b64[i], "add_i64 random");
+        CHECK((uint64_t)simd_hsum_i64(simd_load_i64(a64)) ==
+              (uint64_t)a64[0] + (uint64_t)a64[1], "hsum_i64 random");
+    }
+}
+
+static uint32_t adler32_ref(const uint8_t *p, size_t n) {
+    uint32_t a = 1, b = 0;
+    size_t i;
+    for (i = 0; i < n; i++) { a = (a + p[i]) % 65521u; b = (b + a) % 65521u; }
+    return (b << 16) | a;
+}
+
+static uint32_t adler32_ccsimd(const uint8_t *p, size_t n) {
+    static const int8_t W[4][16] = {
+        {64,63,62,61,60,59,58,57,56,55,54,53,52,51,50,49},
+        {48,47,46,45,44,43,42,41,40,39,38,37,36,35,34,33},
+        {32,31,30,29,28,27,26,25,24,23,22,21,20,19,18,17},
+        {16,15,14,13,12,11,10, 9, 8, 7, 6, 5, 4, 3, 2, 1},
+    };
+    uint32_t a = 1, b = 0;
+    simd_v8u_16 zero = simd_set1_u8(0);
+    simd_v16i_8 ones = simd_set1_i16(1);
+    simd_v8i_16 w0 = simd_load_i8(W[0]), w1 = simd_load_i8(W[1]);
+    simd_v8i_16 w2 = simd_load_i8(W[2]), w3 = simd_load_i8(W[3]);
+
+    while (n >= 64) {
+        simd_v8u_16 v0 = simd_load_u8(p);
+        simd_v8u_16 v1 = simd_load_u8(p + 16);
+        simd_v8u_16 v2 = simd_load_u8(p + 32);
+        simd_v8u_16 v3 = simd_load_u8(p + 48);
+
+        simd_v64i_2 sv = simd_add_i64(simd_as_i64_u16(simd_sad_u8(v0, zero)),
+                                      simd_as_i64_u16(simd_sad_u8(v1, zero)));
+        sv = simd_add_i64(sv, simd_add_i64(simd_as_i64_u16(simd_sad_u8(v2, zero)),
+                                           simd_as_i64_u16(simd_sad_u8(v3, zero))));
+        uint32_t S = (uint32_t)simd_hsum_i64(sv);
+
+        simd_v32i_4 t0 = simd_madd_i16(simd_maddubs_u8(v0, w0), ones);
+        simd_v32i_4 t1 = simd_madd_i16(simd_maddubs_u8(v1, w1), ones);
+        simd_v32i_4 t2 = simd_madd_i16(simd_maddubs_u8(v2, w2), ones);
+        simd_v32i_4 t3 = simd_madd_i16(simd_maddubs_u8(v3, w3), ones);
+        uint32_t Wsum = (uint32_t)simd_hsum_i32(simd_add_i32(simd_add_i32(t0, t1),
+                                                             simd_add_i32(t2, t3)));
+
+        b = (b + 64u * a + Wsum) % 65521u;
+        a = (a + S) % 65521u;
+        p += 64; n -= 64;
+    }
+    while (n--) { a = (a + *p) % 65521u; b = (b + a) % 65521u; p++; }
+    return (b << 16) | a;
+}
+
+static void test_adler_composite(void) {
+    uint8_t buf[512];
+    int n, i;
+    for (n = 0; n < 200; n++) {
+        size_t len = (size_t)((n * 37) % 513);
+        for (i = 0; i < (int)len; i++) buf[i] = rnd_u8();
+        CHECK(adler32_ccsimd(buf, len) == adler32_ref(buf, len), "adler32 composite");
+    }
+}
+
 static void test_movemask(void) {
     uint8_t v[16];
     int i;
@@ -1319,6 +1468,95 @@ static bench_result bench_hsum_i32(void) {
         (double)BENCH_ITERS*BENCH_NVEC*4.0);
 }
 
+static bench_result bench_sad_u8(void) {
+    uint8_t a[BENCH_NVEC][16], b[BENCH_NVEC][16];
+    uint16_t t[8];
+    uint32_t sum = 0; int i; unsigned long long it; double t0, t1, ns;
+    for (i = 0; i < BENCH_NVEC; i++) {
+        int j; for (j = 0; j < 16; j++) { a[i][j] = rnd_u8(); b[i][j] = rnd_u8(); }
+    }
+    t0 = now_ns();
+    for (it = 0; it < BENCH_ITERS; it++)
+        for (i = 0; i < BENCH_NVEC; i++) {
+            simd_store_u16(t, simd_sad_u8(simd_load_u8(a[i]), simd_load_u8(b[i])));
+            sum += (uint32_t)t[0] + t[4];
+        }
+    t1 = now_ns();
+    g_sink = sum;
+    ns = t1 - t0;
+    return make_result("sad_u8", ns,
+        (double)BENCH_ITERS*BENCH_NVEC,
+        (double)BENCH_ITERS*BENCH_NVEC*16.0);
+}
+
+static bench_result bench_madd_i16(void) {
+    int16_t a[BENCH_NVEC][8], b[BENCH_NVEC][8];
+    int32_t t[4];
+    uint32_t sum = 0; int i; unsigned long long it; double t0, t1, ns;
+    for (i = 0; i < BENCH_NVEC; i++) {
+        int j; for (j = 0; j < 8; j++) { a[i][j] = (int16_t)rnd_u16(); b[i][j] = (int16_t)rnd_u16(); }
+    }
+    t0 = now_ns();
+    for (it = 0; it < BENCH_ITERS; it++)
+        for (i = 0; i < BENCH_NVEC; i++) {
+            simd_store_i32(t, simd_madd_i16(simd_load_i16(a[i]), simd_load_i16(b[i])));
+            sum += (uint32_t)t[0] + (uint32_t)t[1] + (uint32_t)t[2] + (uint32_t)t[3];
+        }
+    t1 = now_ns();
+    g_sink = sum;
+    ns = t1 - t0;
+    return make_result("madd_i16", ns,
+        (double)BENCH_ITERS*BENCH_NVEC,
+        (double)BENCH_ITERS*BENCH_NVEC*8.0);
+}
+
+static bench_result bench_add_i64(void) {
+    int64_t a[BENCH_NVEC][2], b[BENCH_NVEC][2], out[2];
+    simd_v64i_2 acc; int i; unsigned long long it; double t0, t1, ns;
+    for (i = 0; i < BENCH_NVEC; i++) {
+        a[i][0] = ((int64_t)rnd_u16() << 32) | (int64_t)rnd_u16();
+        a[i][1] = ((int64_t)rnd_u16() << 32) | (int64_t)rnd_u16();
+        b[i][0] = ((int64_t)rnd_u16() << 32) | (int64_t)rnd_u16();
+        b[i][1] = ((int64_t)rnd_u16() << 32) | (int64_t)rnd_u16();
+    }
+    acc = simd_load_i64(a[0]);
+    t0 = now_ns();
+    for (it = 0; it < BENCH_ITERS; it++)
+        for (i = 0; i < BENCH_NVEC; i++) {
+            acc = simd_add_i64(acc, simd_load_i64(b[i]));
+            acc = simd_add_i64(acc, simd_load_i64(a[i]));
+        }
+    t1 = now_ns();
+    simd_store_i64(out, acc); g_sink = (uint32_t)out[0];
+    ns = t1 - t0;
+    return make_result("add_i64", ns,
+        (double)BENCH_ITERS*BENCH_NVEC*2.0,
+        (double)BENCH_ITERS*BENCH_NVEC*2.0*2.0);
+}
+
+static bench_result bench_hsum_i64(void) {
+    int64_t a[BENCH_NVEC][2];
+    simd_v64i_2 acc;
+    uint32_t sum = 0; int i; unsigned long long it; double t0, t1, ns;
+    for (i = 0; i < BENCH_NVEC; i++) {
+        a[i][0] = ((int64_t)rnd_u16() << 32) | (int64_t)rnd_u16();
+        a[i][1] = ((int64_t)rnd_u16() << 32) | (int64_t)rnd_u16();
+    }
+    acc = simd_load_i64(a[0]);
+    t0 = now_ns();
+    for (it = 0; it < BENCH_ITERS; it++)
+        for (i = 0; i < BENCH_NVEC; i++) {
+            acc = simd_add_i64(acc, simd_load_i64(a[i]));
+            sum += (uint32_t)simd_hsum_i64(acc);
+        }
+    t1 = now_ns();
+    g_sink = sum;
+    ns = t1 - t0;
+    return make_result("hsum_i64", ns,
+        (double)BENCH_ITERS*BENCH_NVEC,
+        (double)BENCH_ITERS*BENCH_NVEC*2.0);
+}
+
 static bench_result run_bench(bench_result (*fn)(void)) {
     bench_result samples[5]; int i, j;
     for (i = 0; i < 5; i++) samples[i] = fn();
@@ -1337,7 +1575,7 @@ static bench_result run_bench(bench_result (*fn)(void)) {
  * ============================================================ */
 int main(int argc, char **argv) {
     int i;
-    bench_result results[15];
+    bench_result results[19];
     printf("ccsimd.h correctness tests\n");
     printf("--------------------------\n");
     test_load_store();
@@ -1358,6 +1596,9 @@ int main(int argc, char **argv) {
     test_mulhi_avg();
     test_unpack();
     test_maddubs_packus();
+    test_as_casts();
+    test_adler_helpers();
+    test_adler_composite();
     test_movemask();
     /* extended load/store */
     test_aligned();
@@ -1398,10 +1639,14 @@ int main(int argc, char **argv) {
     results[12] = run_bench(bench_partial_load_u8_1);
     results[13] = run_bench(bench_partial_load_u8_8);
     results[14] = run_bench(bench_partial_load_u8_15);
+    results[15] = run_bench(bench_sad_u8);
+    results[16] = run_bench(bench_madd_i16);
+    results[17] = run_bench(bench_add_i64);
+    results[18] = run_bench(bench_hsum_i64);
 
     printf("%-20s %14s %14s\n", "operation", "ns/vector", "ns/element");
     printf("%-20s %14s %14s\n", "---------", "---------", "----------");
-    for (i = 0; i < 15; i++) {
+    for (i = 0; i < 19; i++) {
         printf("%-20s %14.3f %14.3f\n",
                results[i].name, results[i].ns_per_vec, results[i].ns_per_elem);
     }
