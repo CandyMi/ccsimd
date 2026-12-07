@@ -1,0 +1,49 @@
+name: Windows MSVC build
+description: Generate, build and run ccsimd-test with MSVC or clang-cl
+
+inputs:
+  platform:
+    description: Visual Studio platform (Win32, x64 or ARM64)
+    required: true
+  cc:
+    description: msvc or clangcl
+    required: false
+    default: msvc
+
+runs:
+  using: composite
+  steps:
+    - uses: microsoft/setup-msbuild@v2
+
+    - name: Install premake5
+      shell: pwsh
+      run: |
+        curl.exe -fsSL -o premake.zip "$env:PREMAKE_URL/premake-$env:PREMAKE_VERSION-windows.zip"
+        Expand-Archive -Path premake.zip -DestinationPath premake
+
+    - name: Generate
+      shell: pwsh
+      run: premake\premake5.exe ${{ inputs.cc == 'clangcl' && '--cc=clang' || '' }} vs2022
+
+    - name: Build
+      shell: pwsh
+      run: |
+        # premake hard-codes v143 for MSVC, which newer runners no longer
+        # ship.  Substitute the toolset the installed Visual Studio defaults
+        # to; Microsoft.Cpp.Default.props has already defined it at that
+        # point in the project.  ClangCL projects do not match.
+        $proj = "build\test.vcxproj"
+        $lines = Get-Content $proj | ForEach-Object {
+          $_ -replace '<PlatformToolset>v\d+</PlatformToolset>',
+                      '<PlatformToolset>$(DefaultPlatformToolset)</PlatformToolset>'
+        }
+        Set-Content $proj $lines
+        msbuild build\ccsimd.sln /m /p:Configuration=Release /p:Platform=${{ inputs.platform }}
+
+    - name: Run (x86/x64)
+      if: inputs.platform != 'ARM64'
+      shell: pwsh
+      run: |
+        $exe = Get-ChildItem -Path bin -Recurse -Filter ccsimd-test.exe | Select-Object -First 1
+        & $exe.FullName
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

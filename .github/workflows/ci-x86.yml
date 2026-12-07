@@ -1,0 +1,39 @@
+name: ci-x86
+
+on:
+  push:
+  pull_request:
+
+env:
+  PREMAKE_VERSION: 5.0.0-beta2
+  PREMAKE_URL: https://github.com/premake/premake-core/releases/download/v5.0.0-beta2
+
+jobs:
+  linux-x86:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-multilib
+      - name: Install premake5
+        run: |
+          mkdir -p "$RUNNER_TEMP/premake"
+          curl -fsSL -o "$RUNNER_TEMP/premake.tar.gz" "$PREMAKE_URL/premake-$PREMAKE_VERSION-linux.tar.gz"
+          tar -xzf "$RUNNER_TEMP/premake.tar.gz" -C "$RUNNER_TEMP/premake"
+          sudo install -m 0755 "$RUNNER_TEMP/premake/premake5" /usr/local/bin/premake5
+      - name: Build and test (x86)
+        run: |
+          premake5 --cc=gcc gmake
+          make -C build config=release_x86 CFLAGS="-Werror -pedantic"
+          ./bin/Release_x86/ccsimd-test
+
+  windows-x86:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/windows-msvc
+        with:
+          platform: Win32
+          cc: msvc
