@@ -89,24 +89,16 @@ jobs:
           Expand-Archive -Path premake.zip -DestinationPath premake
       - name: Generate
         run: premake\premake5.exe vs2022
-      - name: Resolve MSVC platform toolset
-        shell: pwsh
-        run: |
-          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $vs = & $vswhere -latest -products * -property installationPath
-          if (-not $vs) { throw "vswhere did not find Visual Studio" }
-          $vc = Get-ChildItem (Join-Path $vs "MSBuild\Microsoft\VC") -Directory |
-                Sort-Object Name | Select-Object -Last 1
-          $props = Join-Path $vc.FullName "Microsoft.Cpp.Default.props"
-          $m = Select-String -Path $props -Pattern "DefaultPlatformToolset[^>]*>([^<]+)<" |
-               Select-Object -First 1
-          if (-not $m) { throw "DefaultPlatformToolset not found in $props" }
-          $toolset = $m.Matches[0].Groups[1].Value
-          Write-Host "Using PlatformToolset=$toolset"
-          "PLATFORM_TOOLSET=$toolset" | Out-File -FilePath $env:GITHUB_ENV -Append
       - name: Build
         shell: pwsh
-        run: msbuild build\ccsimd.sln /m /p:Configuration=Release /p:Platform=${{ matrix.platform }} /p:PlatformToolset=$env:PLATFORM_TOOLSET
+        run: |
+          # premake hard-codes v143, but the runner may only ship a newer
+          # toolset.  Drop the element so MSBuild falls back to the installed
+          # DefaultPlatformToolset.
+          $proj = "build\test.vcxproj"
+          Get-Content $proj | Where-Object { $_ -notmatch '<PlatformToolset>' } |
+            Set-Content $proj
+          msbuild build\ccsimd.sln /m /p:Configuration=Release /p:Platform=${{ matrix.platform }}
       - name: Run (x86/x64)
         if: matrix.platform != 'ARM64'
         shell: pwsh
