@@ -1163,7 +1163,7 @@ static bench_result run_bench(bench_result (*fn)(void)) {
 /* ============================================================
  * Main
  * ============================================================ */
-int main(void) {
+int main(int argc, char **argv) {
     int i;
     bench_result results[15];
     printf("ccsimd.h correctness tests\n");
@@ -1198,6 +1198,9 @@ int main(void) {
 
     if (g_fail == 0) printf("Correctness: ALL TESTS PASSED\n\n");
     else             printf("Correctness: %d TEST(S) FAILED\n\n", g_fail);
+
+    if (argc > 1 && strcmp(argv[1], "--no-bench") == 0)
+        return g_fail == 0 ? 0 : 1;
 
     printf("ccsimd.h micro-benchmarks\n");
     printf("-------------------------\n");
