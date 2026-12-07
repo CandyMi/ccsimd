@@ -799,11 +799,13 @@ static inline simd_v16i_8 simd_select_i16(simd_v16i_8 m, simd_v16i_8 a, simd_v16
 static inline simd_v32i_4 simd_select_i32(simd_v32i_4 m, simd_v32i_4 a, simd_v32i_4 b){ return _mm_blendv_epi8(b, a, _mm_srai_epi32(m, 31)); }
 
 #elif defined(SIMD_ARCH_NEON)
-static inline simd_v8u_16 simd_select_u8 (simd_v8u_16 m, simd_v8u_16 a, simd_v8u_16 b){ return vbslq_u8(m, a, b); }
-static inline simd_v8i_16 simd_select_i8 (simd_v8i_16 m, simd_v8i_16 a, simd_v8i_16 b){ return vbslq_s8(vreinterpretq_u8_s8(m), a, b); }
-static inline simd_v16u_8 simd_select_u16(simd_v16u_8 m, simd_v16u_8 a, simd_v16u_8 b){ return vbslq_u16(m, a, b); }
-static inline simd_v16i_8 simd_select_i16(simd_v16i_8 m, simd_v16i_8 a, simd_v16i_8 b){ return vbslq_s16(vreinterpretq_u16_s16(m), a, b); }
-static inline simd_v32i_4 simd_select_i32(simd_v32i_4 m, simd_v32i_4 a, simd_v32i_4 b){ return vbslq_s32(vreinterpretq_u32_s32(m), a, b); }
+/* vbslq mixes per bit, so sign-extend the element sign bit into a full
+ * mask first, matching the x86 blend and the documented semantics. */
+static inline simd_v8u_16 simd_select_u8 (simd_v8u_16 m, simd_v8u_16 a, simd_v8u_16 b){ return vbslq_u8(vreinterpretq_u8_s8(vshrq_n_s8(vreinterpretq_s8_u8(m), 7)), a, b); }
+static inline simd_v8i_16 simd_select_i8 (simd_v8i_16 m, simd_v8i_16 a, simd_v8i_16 b){ return vbslq_s8(vreinterpretq_u8_s8(vshrq_n_s8(m, 7)), a, b); }
+static inline simd_v16u_8 simd_select_u16(simd_v16u_8 m, simd_v16u_8 a, simd_v16u_8 b){ return vbslq_u16(vreinterpretq_u16_s16(vshrq_n_s16(vreinterpretq_s16_u16(m), 15)), a, b); }
+static inline simd_v16i_8 simd_select_i16(simd_v16i_8 m, simd_v16i_8 a, simd_v16i_8 b){ return vbslq_s16(vreinterpretq_u16_s16(vshrq_n_s16(m, 15)), a, b); }
+static inline simd_v32i_4 simd_select_i32(simd_v32i_4 m, simd_v32i_4 a, simd_v32i_4 b){ return vbslq_s32(vreinterpretq_u32_s32(vshrq_n_s32(m, 31)), a, b); }
 
 #else
 static inline simd_v8u_16 simd_select_u8 (simd_v8u_16 m, simd_v8u_16 a, simd_v8u_16 b){ simd_v8u_16 r; int i; for(i=0;i<SIMD_LANES_U8;i++) r.d[i]=(m.d[i]&0x80)?a.d[i]:b.d[i]; return r; }
