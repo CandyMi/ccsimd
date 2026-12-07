@@ -773,10 +773,10 @@ static inline simd_v32i_4 simd_cmp_eq_i32(simd_v32i_4 a, simd_v32i_4 b){ return 
 
 #elif defined(SIMD_ARCH_NEON)
 static inline simd_v8u_16 simd_cmp_eq_u8 (simd_v8u_16 a, simd_v8u_16 b){ return vceqq_u8(a, b); }
-static inline simd_v8i_16 simd_cmp_eq_i8 (simd_v8i_16 a, simd_v8i_16 b){ return vceqq_s8(a, b); }
+static inline simd_v8i_16 simd_cmp_eq_i8 (simd_v8i_16 a, simd_v8i_16 b){ return vreinterpretq_s8_u8(vceqq_s8(a, b)); }
 static inline simd_v16u_8 simd_cmp_eq_u16(simd_v16u_8 a, simd_v16u_8 b){ return vceqq_u16(a, b); }
-static inline simd_v16i_8 simd_cmp_eq_i16(simd_v16i_8 a, simd_v16i_8 b){ return vceqq_s16(a, b); }
-static inline simd_v32i_4 simd_cmp_eq_i32(simd_v32i_4 a, simd_v32i_4 b){ return vceqq_s32(a, b); }
+static inline simd_v16i_8 simd_cmp_eq_i16(simd_v16i_8 a, simd_v16i_8 b){ return vreinterpretq_s16_u16(vceqq_s16(a, b)); }
+static inline simd_v32i_4 simd_cmp_eq_i32(simd_v32i_4 a, simd_v32i_4 b){ return vreinterpretq_s32_u32(vceqq_s32(a, b)); }
 
 #else
 static inline simd_v8u_16 simd_cmp_eq_u8 (simd_v8u_16 a, simd_v8u_16 b){ simd_v8u_16 r; int i; for(i=0;i<SIMD_LANES_U8;i++) r.d[i]=(a.d[i]==b.d[i])?0xFF:0x00; return r; }
@@ -800,10 +800,10 @@ static inline simd_v32i_4 simd_select_i32(simd_v32i_4 m, simd_v32i_4 a, simd_v32
 
 #elif defined(SIMD_ARCH_NEON)
 static inline simd_v8u_16 simd_select_u8 (simd_v8u_16 m, simd_v8u_16 a, simd_v8u_16 b){ return vbslq_u8(m, a, b); }
-static inline simd_v8i_16 simd_select_i8 (simd_v8i_16 m, simd_v8i_16 a, simd_v8i_16 b){ return vbslq_s8(m, a, b); }
+static inline simd_v8i_16 simd_select_i8 (simd_v8i_16 m, simd_v8i_16 a, simd_v8i_16 b){ return vbslq_s8(vreinterpretq_u8_s8(m), a, b); }
 static inline simd_v16u_8 simd_select_u16(simd_v16u_8 m, simd_v16u_8 a, simd_v16u_8 b){ return vbslq_u16(m, a, b); }
-static inline simd_v16i_8 simd_select_i16(simd_v16i_8 m, simd_v16i_8 a, simd_v16i_8 b){ return vbslq_s16(m, a, b); }
-static inline simd_v32i_4 simd_select_i32(simd_v32i_4 m, simd_v32i_4 a, simd_v32i_4 b){ return vbslq_s32(m, a, b); }
+static inline simd_v16i_8 simd_select_i16(simd_v16i_8 m, simd_v16i_8 a, simd_v16i_8 b){ return vbslq_s16(vreinterpretq_u16_s16(m), a, b); }
+static inline simd_v32i_4 simd_select_i32(simd_v32i_4 m, simd_v32i_4 a, simd_v32i_4 b){ return vbslq_s32(vreinterpretq_u32_s32(m), a, b); }
 
 #else
 static inline simd_v8u_16 simd_select_u8 (simd_v8u_16 m, simd_v8u_16 a, simd_v8u_16 b){ simd_v8u_16 r; int i; for(i=0;i<SIMD_LANES_U8;i++) r.d[i]=(m.d[i]&0x80)?a.d[i]:b.d[i]; return r; }
