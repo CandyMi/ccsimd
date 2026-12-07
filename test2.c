@@ -20,12 +20,16 @@
 #include <string.h>
 #include <stdint.h>
 #include <time.h>
-#include "ccsimd.h"
 
-#if defined(CCSIMD_FORCE_SCALAR) || !(defined(__AVX2__) || defined(SIMD_ARCH_NEON))
+#if defined(CCSIMD_FORCE_SCALAR) || \
+    !(defined(__AVX2__) || defined(_M_ARM64) || \
+      ((defined(__ARM_NEON) || defined(__ARM_NEON__)) && \
+       (defined(__aarch64__) || (defined(__ARM_ARCH) && __ARM_ARCH >= 8))))
 /* ccsimd2.h has no scalar fallback.  The test binary still builds in
  * configurations without a 256-bit backend so the build matrix stays
- * uniform; ccsimd2.h itself is a hard #error when included directly. */
+ * uniform; ccsimd2.h itself is a hard #error when included directly.
+ * Do not include ccsimd.h here: 32-bit x86 builds without -msse4.1 would
+ * emit the scalar #warning and fail under -Werror. */
 int main(int argc, char** argv)
 {
     (void)argc; (void)argv;
