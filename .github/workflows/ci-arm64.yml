@@ -128,12 +128,45 @@ jobs:
           [ -n "$binary" ] || { echo "premake5 binary not found after bootstrap" >&2; exit 1; }
           sudo install -m 0755 "$binary" /usr/local/bin/premake5
           premake5 --version
-      - name: ASan + UBSan (ARM64)
+      - name: ASan smoke test (ARM64)
+        env:
+          ASAN_OPTIONS: detect_leaks=0:abort_on_error=1
         run: |
-          premake5 --cc=gcc gmake
-          make -C build config=asan_arm64
-          ./bin/Asan_ARM64/ccsimd-test --no-bench
-          ./bin/Asan_ARM64/ccsimd-test2 --no-bench
+          printf 'int main(void){return 0;}\n' > "$RUNNER_TEMP/asan-smoke.c"
+          gcc -fsanitize=address,undefined "$RUNNER_TEMP/asan-smoke.c" -o "$RUNNER_TEMP/asan-smoke"
+          "$RUNNER_TEMP/asan-smoke"
+      - name: Build (ARM64 ASan)
+        run: |
+          set -o pipefail
+          sudo sysctl -w vm.mmap_rnd_bits=28 || true
+          premake5 --version
+          premake5 --cc=gcc gmake 2>&1 | tee "$RUNNER_TEMP/asan-build.log"
+          make -C build config=asan_arm64 2>&1 | tee -a "$RUNNER_TEMP/asan-build.log"
+      - name: Run 128-bit ASan + UBSan (ARM64)
+        env:
+          ASAN_OPTIONS: detect_leaks=0:abort_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          set -o pipefail
+          ./bin/Asan_ARM64/ccsimd-test --no-bench 2>&1 | tee "$RUNNER_TEMP/asan-test.log"
+      - name: Run 256-bit ASan + UBSan (ARM64)
+        env:
+          ASAN_OPTIONS: detect_leaks=0:abort_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          set -o pipefail
+          ./bin/Asan_ARM64/ccsimd-test2 --no-bench 2>&1 | tee "$RUNNER_TEMP/asan-test2.log"
+      - name: Show sanitizer diagnostics
+        if: failure()
+        run: |
+          for log in "$RUNNER_TEMP"/asan-*.log; do
+            [ -f "$log" ] || continue
+            echo "== $log =="
+            tail -n 40 "$log"
+            while IFS= read -r line; do
+              echo "::error::$line"
+            done < <(tail -n 20 "$log")
+          done
 
   windows-arm64:
     runs-on: windows-latest
