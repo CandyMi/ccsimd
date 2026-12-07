@@ -30,10 +30,16 @@ jobs:
                CFLAGS="-Werror" LDFLAGS=-static
           exe=$(find bin -type f -name 'ccsimd-test' | head -n 1)
           if command -v qemu-aarch64-static >/dev/null 2>&1; then
-            qemu-aarch64-static "$exe"
+            qemu-aarch64-static "$exe" > "$RUNNER_TEMP/bench-arm64.txt"
           else
-            qemu-aarch64 -L /usr/aarch64-linux-gnu "$exe"
+            qemu-aarch64 -L /usr/aarch64-linux-gnu "$exe" > "$RUNNER_TEMP/bench-arm64.txt"
           fi
+          cat "$RUNNER_TEMP/bench-arm64.txt"
+      - name: Upload ARM64 benchmark output
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-arm64
+          path: ${{ runner.temp }}/bench-arm64.txt
 
   windows-arm64:
     runs-on: windows-latest
