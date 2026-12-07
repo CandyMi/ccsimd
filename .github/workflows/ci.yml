@@ -78,7 +78,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: [Win32, x64, ARM64]
+        include:
+          - platform: Win32
+            cc: msvc
+          - platform: x64
+            cc: msvc
+          - platform: ARM64
+            cc: msvc
+          - platform: x64
+            cc: clangcl
     steps:
       - uses: actions/checkout@v4
       - uses: microsoft/setup-msbuild@v2
@@ -88,14 +96,14 @@ jobs:
           curl.exe -fsSL -o premake.zip "$env:PREMAKE_URL/premake-$env:PREMAKE_VERSION-windows.zip"
           Expand-Archive -Path premake.zip -DestinationPath premake
       - name: Generate
-        run: premake\premake5.exe vs2022
+        run: premake\premake5.exe ${{ matrix.cc == 'clangcl' && '--cc=clang' || '' }} vs2022
       - name: Build
         shell: pwsh
         run: |
-          # premake hard-codes v143, which newer runners no longer ship.
-          # Substitute the toolset the installed Visual Studio defaults to;
-          # at this point in the project Microsoft.Cpp.Default.props has
-          # already defined DefaultPlatformToolset.
+          # premake hard-codes v143 for MSVC, which newer runners no longer
+          # ship.  Substitute the toolset the installed Visual Studio
+          # defaults to; Microsoft.Cpp.Default.props has already defined it
+          # at that point in the project.  ClangCL projects do not match.
           $proj = "build\test.vcxproj"
           $lines = Get-Content $proj | ForEach-Object {
             $_ -replace '<PlatformToolset>v\d+</PlatformToolset>',
