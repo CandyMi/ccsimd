@@ -148,24 +148,31 @@ jobs:
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: |
           set -o pipefail
-          ./bin/Asan_ARM64/ccsimd-test --no-bench 2>&1 | tee "$RUNNER_TEMP/asan-test.log"
+          if ! ./bin/Asan_ARM64/ccsimd-test --no-bench 2>&1 | tee "$RUNNER_TEMP/asan-test.log"; then
+            grep -nE 'FAIL|ERROR|AddressSanitizer|UndefinedBehaviorSanitizer|runtime error|SUMMARY|==[0-9]+==' "$RUNNER_TEMP/asan-test.log" | tail -n 20 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          fi
       - name: Run 256-bit ASan + UBSan (ARM64)
         env:
           ASAN_OPTIONS: detect_leaks=0:abort_on_error=1
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: |
           set -o pipefail
-          ./bin/Asan_ARM64/ccsimd-test2 --no-bench 2>&1 | tee "$RUNNER_TEMP/asan-test2.log"
+          if ! ./bin/Asan_ARM64/ccsimd-test2 --no-bench 2>&1 | tee "$RUNNER_TEMP/asan-test2.log"; then
+            grep -nE 'FAIL|ERROR|AddressSanitizer|UndefinedBehaviorSanitizer|runtime error|SUMMARY|==[0-9]+==' "$RUNNER_TEMP/asan-test2.log" | tail -n 20 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          fi
       - name: Show sanitizer diagnostics
         if: failure()
         run: |
-          for log in "$RUNNER_TEMP"/asan-*.log; do
+          for log in "$RUNNER_TEMP"/asan-test.log "$RUNNER_TEMP"/asan-test2.log; do
             [ -f "$log" ] || continue
             echo "== $log =="
             tail -n 40 "$log"
-            while IFS= read -r line; do
-              echo "::error::$line"
-            done < <(tail -n 20 "$log")
           done
 
   windows-arm64:
