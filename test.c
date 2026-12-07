@@ -939,8 +939,8 @@ static bench_result bench_partial_load_u8(void) {
 
 /* 新增加载接口 bench: aligned load (aligned 数组) */
 static bench_result bench_aligned_load_u8(void) {
-    static uint8_t a[BENCH_NVEC][16] __attribute__((aligned(16)));
-    static uint8_t b[BENCH_NVEC][16] __attribute__((aligned(16)));
+    static TEST_ALIGN16 uint8_t a[BENCH_NVEC][16];
+    static TEST_ALIGN16 uint8_t b[BENCH_NVEC][16];
     simd_v8u_16 acc; int i; unsigned long long it; double t0, t1, ns;
     for (i = 0; i < BENCH_NVEC; i++) {
         int j; for (j = 0; j < 16; j++) { a[i][j] = rnd_u8(); b[i][j] = rnd_u8(); }
