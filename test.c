@@ -493,6 +493,22 @@ static void test_as_casts(void) {
         simd_store_u8(out, simd_as_u8_u16(simd_as_u16_i64(
                               simd_as_i64_u16(simd_as_u16_u8(u8v)))));
         CHECK_MEM(out, b, 16, "as u16/i64 roundtrip");
+        simd_store_u8(out, simd_as_u8_u64(simd_as_u64_u8(u8v)));
+        CHECK_MEM(out, b, 16, "as u64 roundtrip");
+        simd_store_u8(out, simd_as_u8_i64(simd_as_i64_u64(simd_as_u64_i64(
+                              simd_as_i64_u8(u8v)))));
+        CHECK_MEM(out, b, 16, "as u64/i64 roundtrip");
+        simd_store_u8(out, simd_as_u8_f64(simd_as_f64_u8(u8v)));
+        CHECK_MEM(out, b, 16, "as f64 roundtrip");
+        simd_store_u8(out, simd_as_u8_f64(simd_as_f64_u64(
+                              simd_as_u64_u8(u8v))));
+        CHECK_MEM(out, b, 16, "as f64/u64 roundtrip");
+        simd_store_u8(out, simd_as_u8_f64(simd_as_f64_i64(
+                              simd_as_i64_u8(u8v))));
+        CHECK_MEM(out, b, 16, "as f64/i64 roundtrip");
+        simd_store_u8(out, simd_as_u8_f64(simd_as_f64_f32(
+                              simd_as_f32_u8(u8v))));
+        CHECK_MEM(out, b, 16, "as f64/f32 roundtrip");
     }
 
     {
@@ -616,6 +632,80 @@ static void test_adler_composite(void) {
         size_t len = (size_t)((n * 37) % 513);
         for (i = 0; i < (int)len; i++) buf[i] = rnd_u8();
         CHECK(adler32_ccsimd(buf, len) == adler32_ref(buf, len), "adler32 composite");
+    }
+}
+
+static void test_u64_f64(void) {
+    uint64_t au[2], bu[2], ou[2];
+    int64_t  ai[2], bi[2], oi[2];
+    double   ad[2], bd[2], od[2];
+    int i, n;
+
+    au[0] = UINT64_MAX; au[1] = 0;
+    bu[0] = 1;          bu[1] = UINT64_MAX;
+    simd_store_u64(ou, simd_add_u64(simd_load_u64(au), simd_load_u64(bu)));
+    CHECK(ou[0] == 0 && ou[1] == UINT64_MAX, "add_u64 boundary");
+    simd_store_u64(ou, simd_sub_u64(simd_load_u64(au), simd_load_u64(bu)));
+    CHECK(ou[0] == UINT64_MAX - 1 && ou[1] == 1, "sub_u64 boundary");
+    simd_store_u64(ou, simd_cmp_eq_u64(simd_load_u64(au), simd_load_u64(au)));
+    CHECK(ou[0] == UINT64_MAX && ou[1] == UINT64_MAX, "cmp_eq_u64 true");
+    simd_store_u64(ou, simd_cmp_eq_u64(simd_load_u64(au), simd_load_u64(bu)));
+    CHECK(ou[0] == 0 && ou[1] == 0, "cmp_eq_u64 false");
+    CHECK(simd_hsum_u64(simd_load_u64(au)) == UINT64_MAX, "hsum_u64 boundary");
+    CHECK(simd_get_u64(simd_load_u64(au), 0) == UINT64_MAX, "get_u64");
+    CHECK(simd_get_u64_var(simd_load_u64(au), 1) == 0, "get_u64_var");
+    simd_store_u64(ou, simd_set_lane_u64(simd_load_u64(au), 1, 42));
+    CHECK(ou[0] == UINT64_MAX && ou[1] == 42, "set_lane_u64");
+    simd_store_u64(ou, simd_set1_u64(7));
+    CHECK(ou[0] == 7 && ou[1] == 7, "set1_u64");
+
+    ai[0] = INT64_MIN; ai[1] = INT64_MAX;
+    bi[0] = INT64_MIN; bi[1] = 0;
+    simd_store_i64(oi, simd_cmp_eq_i64(simd_load_i64(ai), simd_load_i64(bi)));
+    CHECK(oi[0] == -1 && oi[1] == 0, "cmp_eq_i64");
+
+    ad[0] = 1.5;  ad[1] = -2.25;
+    bd[0] = 2.0;  bd[1] = 0.25;
+    simd_store_f64(od, simd_add_f64(simd_load_f64(ad), simd_load_f64(bd)));
+    CHECK(od[0] == 3.5 && od[1] == -2.0, "add_f64 boundary");
+    simd_store_f64(od, simd_sub_f64(simd_load_f64(ad), simd_load_f64(bd)));
+    CHECK(od[0] == -0.5 && od[1] == -2.5, "sub_f64 boundary");
+    simd_store_f64(od, simd_mul_f64(simd_load_f64(ad), simd_load_f64(bd)));
+    CHECK(od[0] == 3.0 && od[1] == -0.5625, "mul_f64 boundary");
+    CHECK(simd_hsum_f64(simd_load_f64(ad)) == -0.75, "hsum_f64 boundary");
+    CHECK(simd_get_f64(simd_load_f64(ad), 0) == 1.5, "get_f64");
+    CHECK(simd_get_f64_var(simd_load_f64(ad), 1) == -2.25, "get_f64_var");
+    simd_store_f64(od, simd_set_lane_f64(simd_load_f64(ad), 1, 3.5));
+    CHECK(od[0] == 1.5 && od[1] == 3.5, "set_lane_f64");
+    simd_store_f64(od, simd_set1_f64(2.5));
+    CHECK(od[0] == 2.5 && od[1] == 2.5, "set1_f64");
+
+    for (n = 0; n < 64; n++) {
+        for (i = 0; i < 2; i++) {
+            au[i] = ((uint64_t)rnd_u16() << 48) | ((uint64_t)rnd_u16() << 32) |
+                    ((uint64_t)rnd_u16() << 16) | (uint64_t)rnd_u16();
+            bu[i] = ((uint64_t)rnd_u16() << 48) | ((uint64_t)rnd_u16() << 32) |
+                    ((uint64_t)rnd_u16() << 16) | (uint64_t)rnd_u16();
+            ai[i] = (int64_t)au[i];
+            bi[i] = (int64_t)bu[i];
+            ad[i] = (double)rnd_i32() / 1024.0;
+            bd[i] = (double)rnd_i32() / 1024.0;
+        }
+        simd_store_u64(ou, simd_add_u64(simd_load_u64(au), simd_load_u64(bu)));
+        for (i = 0; i < 2; i++) CHECK(ou[i] == au[i] + bu[i], "add_u64 random");
+        simd_store_u64(ou, simd_sub_u64(simd_load_u64(au), simd_load_u64(bu)));
+        for (i = 0; i < 2; i++) CHECK(ou[i] == au[i] - bu[i], "sub_u64 random");
+        CHECK(simd_hsum_u64(simd_load_u64(au)) == au[0] + au[1], "hsum_u64 random");
+        simd_store_i64(oi, simd_cmp_eq_i64(simd_load_i64(ai), simd_load_i64(bi)));
+        for (i = 0; i < 2; i++) CHECK(oi[i] == (ai[i] == bi[i] ? -1 : 0), "cmp_eq_i64 random");
+
+        simd_store_f64(od, simd_add_f64(simd_load_f64(ad), simd_load_f64(bd)));
+        for (i = 0; i < 2; i++) CHECK(od[i] == ad[i] + bd[i], "add_f64 random");
+        simd_store_f64(od, simd_sub_f64(simd_load_f64(ad), simd_load_f64(bd)));
+        for (i = 0; i < 2; i++) CHECK(od[i] == ad[i] - bd[i], "sub_f64 random");
+        simd_store_f64(od, simd_mul_f64(simd_load_f64(ad), simd_load_f64(bd)));
+        for (i = 0; i < 2; i++) CHECK(od[i] == ad[i] * bd[i], "mul_f64 random");
+        CHECK(simd_hsum_f64(simd_load_f64(ad)) == ad[0] + ad[1], "hsum_f64 random");
     }
 }
 
@@ -1599,6 +1689,7 @@ int main(int argc, char **argv) {
     test_as_casts();
     test_adler_helpers();
     test_adler_composite();
+    test_u64_f64();
     test_movemask();
     /* extended load/store */
     test_aligned();
