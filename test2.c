@@ -111,7 +111,7 @@ static void* aligned32_ptr(void* raw)
 
 static void test2_layout(void)
 {
-    simd256_v8u_32 arr[2];
+    simd256_v8u_32 arr[2] = {0};
 
     CHECK(sizeof(simd256_v8u_32)  == 32, "sizeof v8u_32");
     CHECK(sizeof(simd256_v16u_16) == 32, "sizeof v16u_16");
