@@ -2,7 +2,18 @@ name: ci-x86
 
 on:
   push:
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-x86-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   PREMAKE_VERSION: 5.0.0-beta2
@@ -10,27 +21,38 @@ env:
 
 jobs:
   linux-x86:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
     steps:
       - uses: actions/checkout@v4
       - name: Install toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-multilib
-      - name: Install premake5
-        run: |
-          mkdir -p "$RUNNER_TEMP/premake"
-          curl -fsSL -o "$RUNNER_TEMP/premake.tar.gz" "$PREMAKE_URL/premake-$PREMAKE_VERSION-linux.tar.gz"
-          tar -xzf "$RUNNER_TEMP/premake.tar.gz" -C "$RUNNER_TEMP/premake"
-          sudo install -m 0755 "$RUNNER_TEMP/premake/premake5" /usr/local/bin/premake5
+          sudo apt-get install -y gcc-multilib clang
+      - uses: ./.github/actions/install-premake
+        with:
+          version: ${{ env.PREMAKE_VERSION }}
+          url: ${{ env.PREMAKE_URL }}
       - name: Build and test (x86)
         run: |
-          premake5 --cc=gcc gmake
-          make -C build config=release_x86 CFLAGS="-Werror -pedantic"
+          set -o pipefail
+          premake5 --cc=${{ matrix.cc }} gmake
+          extra=""
+          if [ "${{ matrix.cc }}" = "gcc" ]; then
+            extra="-Werror -pedantic"
+          fi
+          make -C build config=release_x86 CFLAGS="$extra"
           ./bin/Release_x86/ccsimd-test
+          ./bin/Release_x86/ccsimd-test2 --no-bench | tee "$RUNNER_TEMP/test2-x86.txt"
+          grep -q '^SKIP' "$RUNNER_TEMP/test2-x86.txt"
 
   windows-x86:
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/windows-msvc

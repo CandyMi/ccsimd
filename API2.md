@@ -113,7 +113,7 @@ simd256_hsum_i64, simd256_hsum_u64, simd256_hsum_f64
 `madd_i16` and `sad_u8` are **per-128-lane**: each 128-bit half is processed
 independently, matching the AVX2 256-bit instructions.  They are not 32-byte
 global operations.  If you need a 32-byte lookup table, use
-`simd256_shuffle_u8` twice or wait for a future `simd256_lookup_u8`.
+`simd256_shuffle_u8` twice; there is no 32-byte lookup operation yet.
 
 ## Runtime ISA detection
 

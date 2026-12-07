@@ -1,0 +1,26 @@
+name: Install premake5
+description: Download and install the pinned premake5 Linux binary
+
+inputs:
+  version:
+    description: premake5 release version
+    required: true
+  url:
+    description: premake5 release base URL
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Install premake5
+      shell: bash
+      env:
+        PREMAKE_VERSION: ${{ inputs.version }}
+        PREMAKE_URL: ${{ inputs.url }}
+      run: |
+        mkdir -p "$RUNNER_TEMP/premake"
+        curl -fsSL -o "$RUNNER_TEMP/premake.tar.gz" \
+          "$PREMAKE_URL/premake-$PREMAKE_VERSION-linux.tar.gz"
+        tar -xzf "$RUNNER_TEMP/premake.tar.gz" -C "$RUNNER_TEMP/premake"
+        sudo install -m 0755 "$RUNNER_TEMP/premake/premake5" /usr/local/bin/premake5
+        premake5 --version

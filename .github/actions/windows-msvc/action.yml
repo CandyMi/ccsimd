@@ -47,11 +47,18 @@ runs:
       if: inputs.platform != 'ARM64'
       shell: pwsh
       run: |
-        $exe = Get-ChildItem -Path bin -Recurse -Filter ccsimd-test.exe | Select-Object -First 1
-        & $exe.FullName
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        $exe2 = Get-ChildItem -Path bin -Recurse -Filter ccsimd-test2.exe | Select-Object -First 1
-        if ($exe2) {
-          & $exe2.FullName --no-bench
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        # premake's targetdir uses the premake platform names, not the
+        # msbuild platform names.
+        $target = switch ('${{ inputs.platform }}') {
+          'x64'   { 'x86_64' }
+          'Win32' { 'x86' }
+          default { 'ARM64' }
         }
+        $exe = "bin\Release_$target\ccsimd-test.exe"
+        if (-not (Test-Path $exe)) { throw "missing $exe" }
+        & $exe
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $exe2 = "bin\Release_$target\ccsimd-test2.exe"
+        if (-not (Test-Path $exe2)) { throw "missing $exe2" }
+        & $exe2 --no-bench
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

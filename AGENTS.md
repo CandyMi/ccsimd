@@ -32,16 +32,23 @@ no scalar fallback).
   operators: scalable-type constraints, candidate wins and weak spots.
 - `.github/workflows/ci-x86.yml`, `ci-x86_64.yml`, `ci-arm64.yml` — Windows,
   Linux, FreeBSD and cross-ARM coverage split by architecture; the x86_64
-  workflow also produces x86_64/scalar lcov coverage and checks the
-  bilingual README structure, the ARM64 workflow checks 128-bit and 256-bit
-  API consistency.
+  workflow builds gcc/clang × Release/Debug/Scalar, produces x86_64/scalar
+  lcov coverage and runs the bilingual README and API-doc checks; the ARM64
+  workflow covers baseline, DotProd+I8MM, SVE, `SIMD256_NO_SVE` and a native
+  ARM64 ASan/UBSan job, and checks 128-bit/256-bit API consistency.
+- `.github/actions/install-premake`, `.github/actions/windows-msvc` —
+  reusable composite actions for installing the pinned premake5 binary and
+  building/testing the MSVC x86/x64/ARM64 configurations.
 - `tools/check_api.sh` — compares the public function and macro sets of the
   128-bit x86, NEON and scalar backends (needs GCC and the aarch64 cross
   compiler).
 - `tools/check_api2.sh` — compares the 256-bit AVX2 and NEON2 `simd256_`
   function and macro sets; scalar is not part of 256-bit.
 - `tools/check_docs.py` — checks that the two READMEs have matching headings,
-  code blocks, tables, links and coverage values.
+  code blocks, tables, links and coverage values, and that relative link
+  targets exist.
+- `tools/check_api_docs.py` — expands the documented `{...}` notation and
+  verifies that API.md/API2.md names exist in the preprocessed headers.
 - `tools/check_coverage.py` — compares the README coverage baseline with the
   measured CI values and enforces the minimum thresholds.
 
@@ -64,6 +71,7 @@ make -C build config=asan_x86_64
 
 sh tools/check_api2.sh
 python3 tools/check_docs.py
+python3 tools/check_api_docs.py
 python3 tools/check_coverage.py coverage.json README.md README.zh-CN.md
 ```
 
@@ -155,22 +163,28 @@ typedefs over native intrinsics, so raw intrinsics remain usable.
 - Benchmarks are order-of-magnitude indicators, not end-to-end speed-ups;
   scalar builds may be auto-vectorized, and qemu ARM64 timings are not a
   performance gate.  Measure NEON2 on real AArch64 hardware.
-- The ARM64 CI builds both the baseline and
-  `-march=armv8.2-a+dotprod+i8mm`; the optimized run must print the
-  `NEON2: dotprod path enabled` / `NEON2: i8mm path enabled` lines and pass
-  `test2` (including the `maddubs_u8` saturation and `sad_u8` known-value
-  cases).
+- The ARM64 CI builds the baseline, `-march=armv8.2-a+dotprod+i8mm` and
+  `-march=armv8.5-a+sve2`, plus a `-DSIMD256_NO_SVE` opt-out build.  The
+  optimized run asserts the `NEON2: dotprod path enabled` /
+  `NEON2: i8mm path enabled` lines, and the SVE runs assert the VL=256/128
+  output.
+- A native `ubuntu-24.04-arm` job runs `test` and `test2` under ASan+UBSan;
+  the x86_64 sanitizer job remains the AVX2 counterpart.
+- `ci-x86` covers gcc and clang 32-bit builds and asserts the `test2` skip
+  output.  `ci-x86_64` covers Release/Debug/Scalar for gcc/clang and uses
+  `-Werror` (scalar adds `-Wno-error=cpp` for the expected fallback warning).
 - CI must pass on Windows (MSVC/MinGW/clang), Ubuntu (x86_64/ARM64) and
   FreeBSD. macOS is intentionally out of scope.
 
 ## Documentation
 
 - `README.md` and `README.zh-CN.md` must be updated together.  Heading
-  levels, code blocks, tables, links and coverage values are checked by
-  `tools/check_docs.py`; run it before committing.
+  levels, code blocks, tables, links, coverage values and relative link
+  targets are checked by `tools/check_docs.py`; run it before committing.
 - Keep the 128-bit API reference in `API.md` and the 256-bit reference in
   `API2.md`, both English.  The Chinese README links to them instead of
-  duplicating operation lists.
+  duplicating operation lists.  Run `tools/check_api_docs.py` when adding or
+  renaming an operation so the references cannot drift from the headers.
 - Design rationale for the 256-bit layer lives in
   `docs/ccsimd2-design.md`; update it when the support matrix or semantics
   change.

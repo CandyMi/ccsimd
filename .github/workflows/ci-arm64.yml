@@ -2,7 +2,18 @@ name: ci-arm64
 
 on:
   push:
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-arm64-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   PREMAKE_VERSION: 5.0.0-beta2
@@ -10,64 +21,62 @@ env:
 
 jobs:
   linux-arm64:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - name: Install toolchain
         run: |
           sudo apt-get update
           sudo apt-get install -y gcc-aarch64-linux-gnu qemu-user-binfmt
-      - name: Install premake5
-        run: |
-          mkdir -p "$RUNNER_TEMP/premake"
-          curl -fsSL -o "$RUNNER_TEMP/premake.tar.gz" "$PREMAKE_URL/premake-$PREMAKE_VERSION-linux.tar.gz"
-          tar -xzf "$RUNNER_TEMP/premake.tar.gz" -C "$RUNNER_TEMP/premake"
-          sudo install -m 0755 "$RUNNER_TEMP/premake/premake5" /usr/local/bin/premake5
+      - uses: ./.github/actions/install-premake
+        with:
+          version: ${{ env.PREMAKE_VERSION }}
+          url: ${{ env.PREMAKE_URL }}
       - name: Cross build and run (ARM64)
         run: |
+          set -o pipefail
           premake5 --cc=gcc gmake
           make -C build config=release_arm64 CC=aarch64-linux-gnu-gcc \
                CFLAGS="-Werror" LDFLAGS=-static
-          exe=$(find bin -type f -name 'ccsimd-test' | head -n 1)
           if command -v qemu-aarch64-static >/dev/null 2>&1; then
-            qemu-aarch64-static "$exe" > "$RUNNER_TEMP/bench-arm64.txt"
+            qemu-aarch64-static ./bin/Release_ARM64/ccsimd-test > "$RUNNER_TEMP/bench-arm64.txt"
+            qemu-aarch64-static -cpu max ./bin/Release_ARM64/ccsimd-test2 --no-bench
           else
-            qemu-aarch64 -L /usr/aarch64-linux-gnu "$exe" > "$RUNNER_TEMP/bench-arm64.txt"
+            qemu-aarch64 -L /usr/aarch64-linux-gnu ./bin/Release_ARM64/ccsimd-test > "$RUNNER_TEMP/bench-arm64.txt"
+            qemu-aarch64 -cpu max -L /usr/aarch64-linux-gnu ./bin/Release_ARM64/ccsimd-test2 --no-bench
           fi
           cat "$RUNNER_TEMP/bench-arm64.txt"
-          exe2=$(find bin -type f -name 'ccsimd-test2' | head -n 1)
-          if command -v qemu-aarch64-static >/dev/null 2>&1; then
-            qemu-aarch64-static -cpu max "$exe2" --no-bench
-          else
-            qemu-aarch64 -cpu max -L /usr/aarch64-linux-gnu "$exe2" --no-bench
-          fi
 
-          # Rebuild with DotProd + I8MM to exercise the optional NEON2
-          # fast paths (sad_u8 and maddubs_u8).
+          # Rebuild with DotProd + I8MM and assert that the optional NEON2
+          # fast paths (sad_u8 and maddubs_u8) are actually compiled in.
           make -C build config=release_arm64 clean
           make -C build config=release_arm64 CC=aarch64-linux-gnu-gcc \
                CFLAGS="-Werror -march=armv8.2-a+dotprod+i8mm" LDFLAGS=-static
-          exe3=$(find bin -type f -name 'ccsimd-test2' | head -n 1)
           if command -v qemu-aarch64-static >/dev/null 2>&1; then
-            qemu-aarch64-static -cpu max "$exe3" --no-bench
+            qemu-aarch64-static -cpu max ./bin/Release_ARM64/ccsimd-test2 --no-bench \
+              | tee "$RUNNER_TEMP/neon2-opt.txt"
           else
-            qemu-aarch64 -cpu max -L /usr/aarch64-linux-gnu "$exe3" --no-bench
+            qemu-aarch64 -cpu max -L /usr/aarch64-linux-gnu ./bin/Release_ARM64/ccsimd-test2 --no-bench \
+              | tee "$RUNNER_TEMP/neon2-opt.txt"
           fi
+          grep -q "NEON2: dotprod path enabled" "$RUNNER_TEMP/neon2-opt.txt"
+          grep -q "NEON2: i8mm path enabled" "$RUNNER_TEMP/neon2-opt.txt"
       - name: SVE2 fast-path build and run (ARM64)
         run: |
+          set -o pipefail
           make -C build config=release_arm64 clean
           make -C build config=release_arm64 CC=aarch64-linux-gnu-gcc \
                CFLAGS="-Werror -march=armv8.5-a+sve2" LDFLAGS=-static
-          exe=$(find bin -type f -name 'ccsimd-test2' | head -n 1)
           if command -v qemu-aarch64-static >/dev/null 2>&1; then
-            qemu-aarch64-static -cpu max,sve-max-vq=2 "$exe" --no-bench \
+            qemu-aarch64-static -cpu max,sve-max-vq=2 ./bin/Release_ARM64/ccsimd-test2 --no-bench \
               | tee "$RUNNER_TEMP/sve2-vl256.txt"
-            qemu-aarch64-static -cpu max,sve-max-vq=1 "$exe" --no-bench \
+            qemu-aarch64-static -cpu max,sve-max-vq=1 ./bin/Release_ARM64/ccsimd-test2 --no-bench \
               | tee "$RUNNER_TEMP/sve2-vl128.txt"
           else
-            qemu-aarch64 -cpu max,sve-max-vq=2 -L /usr/aarch64-linux-gnu "$exe" --no-bench \
+            qemu-aarch64 -cpu max,sve-max-vq=2 -L /usr/aarch64-linux-gnu ./bin/Release_ARM64/ccsimd-test2 --no-bench \
               | tee "$RUNNER_TEMP/sve2-vl256.txt"
-            qemu-aarch64 -cpu max,sve-max-vq=1 -L /usr/aarch64-linux-gnu "$exe" --no-bench \
+            qemu-aarch64 -cpu max,sve-max-vq=1 -L /usr/aarch64-linux-gnu ./bin/Release_ARM64/ccsimd-test2 --no-bench \
               | tee "$RUNNER_TEMP/sve2-vl128.txt"
           fi
           # VL=256 exercises the SVE path; VL=128 falls back to NEON2.
@@ -75,14 +84,60 @@ jobs:
           grep -q "VL=256 bits" "$RUNNER_TEMP/sve2-vl256.txt"
           grep -q "SVE partial/stream fast path compiled" "$RUNNER_TEMP/sve2-vl128.txt"
           grep -q "VL=128 bits" "$RUNNER_TEMP/sve2-vl128.txt"
+
+          # Opt-out build: SIMD256_NO_SVE must compile without the SVE path.
+          make -C build config=release_arm64 clean
+          make -C build config=release_arm64 CC=aarch64-linux-gnu-gcc \
+               CFLAGS="-Werror -march=armv8.5-a+sve2 -DSIMD256_NO_SVE" LDFLAGS=-static
+          if command -v qemu-aarch64-static >/dev/null 2>&1; then
+            qemu-aarch64-static -cpu max,sve-max-vq=2 ./bin/Release_ARM64/ccsimd-test2 --no-bench \
+              | tee "$RUNNER_TEMP/no-sve.txt"
+          else
+            qemu-aarch64 -cpu max,sve-max-vq=2 -L /usr/aarch64-linux-gnu ./bin/Release_ARM64/ccsimd-test2 --no-bench \
+              | tee "$RUNNER_TEMP/no-sve.txt"
+          fi
+          if grep -q "SVE partial/stream fast path compiled" "$RUNNER_TEMP/no-sve.txt"; then
+            echo "SIMD256_NO_SVE build unexpectedly enabled the SVE path" >&2
+            exit 1
+          fi
       - name: Upload ARM64 benchmark output
         uses: actions/upload-artifact@v4
         with:
           name: bench-arm64
           path: ${{ runner.temp }}/bench-arm64.txt
 
+  sanitizers-arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build premake5 from source (ARM64)
+        env:
+          PREMAKE_VERSION: ${{ env.PREMAKE_VERSION }}
+          PREMAKE_URL: ${{ env.PREMAKE_URL }}
+        run: |
+          set -o pipefail
+          sudo apt-get update
+          sudo apt-get install -y build-essential unzip uuid-dev
+          curl -fsSL -o "$RUNNER_TEMP/premake-src.zip" \
+            "$PREMAKE_URL/premake-$PREMAKE_VERSION-src.zip"
+          unzip -q "$RUNNER_TEMP/premake-src.zip" -d "$RUNNER_TEMP/premake-src"
+          src=$(find "$RUNNER_TEMP/premake-src" -name Bootstrap.mak -printf '%h\n' | head -n 1)
+          make -C "$src" -f Bootstrap.mak linux
+          binary=$(find "$src" -type f -name premake5 -perm -u+x | head -n 1)
+          [ -n "$binary" ] || { echo "premake5 binary not found after bootstrap" >&2; exit 1; }
+          sudo install -m 0755 "$binary" /usr/local/bin/premake5
+          premake5 --version
+      - name: ASan + UBSan (ARM64)
+        run: |
+          premake5 --cc=gcc gmake
+          make -C build config=asan_arm64
+          ./bin/Asan_ARM64/ccsimd-test --no-bench
+          ./bin/Asan_ARM64/ccsimd-test2 --no-bench
+
   windows-arm64:
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/windows-msvc
@@ -91,7 +146,8 @@ jobs:
           cc: msvc
 
   api-consistency:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: Install toolchain

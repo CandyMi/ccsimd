@@ -3,6 +3,14 @@ name: ci-x86_64
 on:
   push:
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-x86_64-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   PREMAKE_VERSION: 5.0.0-beta2
@@ -10,64 +18,78 @@ env:
 
 jobs:
   linux:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
         cc: [gcc, clang]
-        config: [release, scalar]
+        config: [release, debug, scalar]
     steps:
       - uses: actions/checkout@v4
-      - name: Install premake5
-        run: |
-          mkdir -p "$RUNNER_TEMP/premake"
-          curl -fsSL -o "$RUNNER_TEMP/premake.tar.gz" "$PREMAKE_URL/premake-$PREMAKE_VERSION-linux.tar.gz"
-          tar -xzf "$RUNNER_TEMP/premake.tar.gz" -C "$RUNNER_TEMP/premake"
-          sudo install -m 0755 "$RUNNER_TEMP/premake/premake5" /usr/local/bin/premake5
+      - uses: ./.github/actions/install-premake
+        with:
+          version: ${{ env.PREMAKE_VERSION }}
+          url: ${{ env.PREMAKE_URL }}
       - name: Build and test (x86_64)
-        env:
-          EXTRA_CFLAGS: ${{ matrix.config == 'release' && '-Werror -pedantic' || '' }}
         run: |
+          set -o pipefail
           premake5 --cc=${{ matrix.cc }} gmake
-          make -C build config=${{ matrix.config }}_x86_64 CFLAGS="$EXTRA_CFLAGS"
-          exe=$(find bin -type f -name 'ccsimd-test' | head -n 1)
-          "$exe"
-          exe2=$(find bin -type f -name 'ccsimd-test2' | head -n 1)
-          "$exe2" --no-bench
+          case "${{ matrix.config }}" in
+            release) extra="-Werror -pedantic" ;;
+            debug)   extra="-Werror" ;;
+            scalar)  extra="-Werror -Wno-error=cpp" ;;
+          esac
+          make -C build config=${{ matrix.config }}_x86_64 CFLAGS="$extra"
+          case "${{ matrix.config }}" in
+            release) dir=Release_x86_64 ;;
+            debug)   dir=Debug_x86_64 ;;
+            scalar)  dir=Scalar_x86_64 ;;
+          esac
+          if [ "${{ matrix.config }}" = "release" ]; then
+            ./bin/$dir/ccsimd-test
+          else
+            ./bin/$dir/ccsimd-test --no-bench
+          fi
+          if [ "${{ matrix.config }}" = "scalar" ]; then
+            ./bin/$dir/ccsimd-test2 --no-bench | tee "$RUNNER_TEMP/test2-scalar.txt"
+            grep -q '^SKIP' "$RUNNER_TEMP/test2-scalar.txt"
+          else
+            ./bin/$dir/ccsimd-test2 --no-bench
+          fi
 
   sanitizers:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - name: Install premake5
-        run: |
-          mkdir -p "$RUNNER_TEMP/premake"
-          curl -fsSL -o "$RUNNER_TEMP/premake.tar.gz" "$PREMAKE_URL/premake-$PREMAKE_VERSION-linux.tar.gz"
-          tar -xzf "$RUNNER_TEMP/premake.tar.gz" -C "$RUNNER_TEMP/premake"
-          sudo install -m 0755 "$RUNNER_TEMP/premake/premake5" /usr/local/bin/premake5
+      - uses: ./.github/actions/install-premake
+        with:
+          version: ${{ env.PREMAKE_VERSION }}
+          url: ${{ env.PREMAKE_URL }}
       - name: ASan + UBSan (x86_64)
         run: |
           premake5 --cc=clang gmake
           make -C build config=asan_x86_64
-          exe=$(find bin -type f -name 'ccsimd-test' | head -n 1)
-          "$exe"
-          exe2=$(find bin -type f -name 'ccsimd-test2' | head -n 1)
-          "$exe2" --no-bench
+          ./bin/Asan_x86_64/ccsimd-test --no-bench
+          ./bin/Asan_x86_64/ccsimd-test2 --no-bench
 
   coverage:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - name: Install toolchain
         run: |
           sudo apt-get update
           sudo apt-get install -y lcov
-          mkdir -p "$RUNNER_TEMP/premake"
-          curl -fsSL -o "$RUNNER_TEMP/premake.tar.gz" "$PREMAKE_URL/premake-$PREMAKE_VERSION-linux.tar.gz"
-          tar -xzf "$RUNNER_TEMP/premake.tar.gz" -C "$RUNNER_TEMP/premake"
-          sudo install -m 0755 "$RUNNER_TEMP/premake/premake5" /usr/local/bin/premake5
+      - uses: ./.github/actions/install-premake
+        with:
+          version: ${{ env.PREMAKE_VERSION }}
+          url: ${{ env.PREMAKE_URL }}
       - name: Measure x86_64 backend
         run: |
+          set -o pipefail
           premake5 --cc=gcc gmake
           make -C build config=debug_x86_64 test CFLAGS="--coverage" LDFLAGS="--coverage"
           ./bin/Debug_x86_64/ccsimd-test --no-bench
@@ -81,6 +103,7 @@ jobs:
           echo "X86_FUNCS=$funcs" >> "$GITHUB_ENV"
       - name: Measure scalar backend
         run: |
+          set -o pipefail
           make -C build config=debug_x86_64 clean
           make -C build config=debug_x86_64 test CFLAGS="--coverage -DCCSIMD_FORCE_SCALAR" LDFLAGS="--coverage"
           ./bin/Debug_x86_64/ccsimd-test --no-bench
@@ -123,6 +146,7 @@ jobs:
 
   windows-msvc:
     runs-on: windows-latest
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -140,6 +164,7 @@ jobs:
 
   windows-mingw:
     runs-on: windows-latest
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -164,13 +189,12 @@ jobs:
         run: |
           ./premake/premake5.exe --cc=${{ matrix.toolset }} gmake
           make -C build config=release_x86_64
-          exe=$(find bin -type f -name 'ccsimd-test.exe' | head -n 1)
-          "$exe"
-          exe2=$(find bin -type f -name 'ccsimd-test2.exe' | head -n 1)
-          "$exe2" --no-bench
+          ./bin/Release_x86_64/ccsimd-test.exe
+          ./bin/Release_x86_64/ccsimd-test2.exe --no-bench
 
   freebsd:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
       - uses: vmactions/freebsd-vm@v1
@@ -180,15 +204,15 @@ jobs:
             pkg update -f
             pkg install -y premake5 gmake
           run: |
+            premake5 --version
             premake5 --cc=clang gmake
             gmake -C build config=release_x86_64
-            exe=$(find bin -type f -name 'ccsimd-test' | head -n 1)
-            "$exe"
-            exe2=$(find bin -type f -name 'ccsimd-test2' | head -n 1)
-            "$exe2" --no-bench
+            ./bin/Release_x86_64/ccsimd-test
+            ./bin/Release_x86_64/ccsimd-test2 --no-bench
 
   cpp:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - name: C++17 header check
@@ -200,8 +224,11 @@ jobs:
           g++ -std=c++17 -O2 -mavx2 -Werror -pedantic -Wall -Wextra -I. /tmp/t2.cpp -o /tmp/t2
 
   docs:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - name: Check bilingual README structure
         run: python3 tools/check_docs.py
+      - name: Check API docs against the headers
+        run: python3 tools/check_api_docs.py

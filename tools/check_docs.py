@@ -71,6 +71,14 @@ def main():
     for key in ("headings", "fences", "tables", "links", "coverage"):
         compare(key, a[key], b[key], errors)
 
+    for path, struct in ((EN, a), (ZH, b)):
+        for link in sorted(struct["links"]):
+            target = link.split("#", 1)[0].split("?", 1)[0]
+            if not target or target.startswith(("http://", "https://", "mailto:", "/")):
+                continue
+            if not (ROOT / target).exists():
+                errors.append(f"{path.name}: broken link {link!r}")
+
     if a["coverage"] is None or b["coverage"] is None:
         errors.append("both READMEs must contain a <!-- coverage:start/end --> block")
 

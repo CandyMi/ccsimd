@@ -197,7 +197,8 @@ Phase 1 不提供 256-bit lane access；下面的说明用于后续阶段。
 - `movemask_u8` 没有 DotProd/I8MM 等价指令，保持 C 类。
 - CI：`ci-arm64.yml` 在 baseline 构建之外追加
   `-march=armv8.2-a+dotprod+i8mm` 构建，并用 qemu `-cpu max` 运行
-  `test2`，覆盖两条快速路径。
+  `test2`，断言 `NEON2: dotprod path enabled` / `NEON2: i8mm path enabled`
+  两行都存在，确保两条快速路径真的被编译进来。
 
 ## 6. 性能分级
 
@@ -268,17 +269,21 @@ Phase 1 不提供 256-bit lane access；下面的说明用于后续阶段。
 - partial 访问用 `svwhilelt` 精确限制元素数，零填充与“不越界”契约不变；
 - stream store 用 `svstnt1`，仍要求调用者保证 32 字节对齐；
 - 测试：`ci-arm64.yml` 用 `-march=armv8.5-a+sve2` 构建，qemu
-  `sve-max-vq=2`（走 SVE）与 `sve-max-vq=1`（回退 NEON2）各跑一次。
+  `sve-max-vq=2`（走 SVE）与 `sve-max-vq=1`（回退 NEON2）各跑一次；
+  另有一个 `-DSIMD256_NO_SVE` 构建，断言 SVE 路径未启用。
+- 原生 ARM64 sanitizer：`sanitizers-arm64` job 在 `ubuntu-24.04-arm` 上
+  以 ASan+UBSan 运行 `test` 和 `test2`，覆盖 qemu 之外的越界检查。
 
 ## 8. 构建与 CI
 
 | 文件 | 改动 |
 |---|---|
 | `premake5.lua` | 新增 `test2` project，`targetname "ccsimd-test2"`；只给 `test2` 加 `-mavx2` / `/arch:AVX2`；只在 `x86_64` 和 `ARM64` 配置构建；`scalar` / `x86` 排除 |
-| `ci-x86_64.yml` | 新增 `test2` 运行（Release/Debug/ASan）；runner 需支持 AVX2 |
-| `ci-arm64.yml` | `qemu-aarch64 -cpu max` 运行 `test2 --no-bench`；bench 仅 artifact；`-march=armv8.5-a+sve2` 构建并在 `sve-max-vq=2` / `sve-max-vq=1` 下验证 SVE 与 NEON 回退 |
+| `ci-x86_64.yml` | gcc/clang × Release/Debug/Scalar 构建并运行 `test`/`test2`；x86_64 ASan+UBSan；lcov 覆盖率、README 与 API 文档校验 |
+| `ci-arm64.yml` | baseline、`-march=armv8.2-a+dotprod+i8mm`、`-march=armv8.5-a+sve2` 与 `-DSIMD256_NO_SVE` 构建；qemu 验证 DotProd/I8MM 输出和 SVE VL=256/128；原生 ARM64 ASan+UBSan |
 | `ci-arm64.yml` api-consistency | 新增 `sh tools/check_api2.sh` |
 | `tools/check_api2.sh` | 编译 x86 `-mavx2` + NEON 交叉；比较 `simd256_` 函数/宏；无交叉编译器时跳过 NEON |
+| `tools/check_api_docs.py` | 展开文档中的 `{...}` 记法，检查 `API.md`/`API2.md` 引用的符号存在于预处理后的头文件 |
 | `API2.md` | 256-bit 完整参考 |
 | `README.md` / `README.zh-CN.md` | 只保留用途、Quick start、构建/测试、兼容性、Limitations、文档链接、coverage 块 |
 | `AGENTS.md` | 同步文件清单、命令、架构、约定、测试、文档、CI |
