@@ -80,7 +80,10 @@ extern "C" {
  * Clang's does not, so the public typedefs spell it out.  MSVC has no
  * equivalent typedef attribute; its __m256i is already aligned(32).
  * ============================================================ */
-#if defined(__GNUC__) || defined(__clang__)
+#if defined(_MSC_VER)
+#  define SIMD256_ALIGN32   __declspec(align(32))
+#  define SIMD256_MAY_ALIAS
+#elif defined(__GNUC__) || defined(__clang__)
 #  define SIMD256_ALIGN32   __attribute__((aligned(32)))
 #  define SIMD256_MAY_ALIAS __attribute__((may_alias))
 #else
@@ -92,25 +95,25 @@ extern "C" {
  * Vector type typedefs
  * ============================================================ */
 #if defined(SIMD256_ARCH_AVX2)
-typedef __m256i SIMD256_ALIGN32 SIMD256_MAY_ALIAS simd256_v8u_32;
-typedef __m256i SIMD256_ALIGN32 SIMD256_MAY_ALIAS simd256_v8i_32;
-typedef __m256i SIMD256_ALIGN32 SIMD256_MAY_ALIAS simd256_v16u_16;
-typedef __m256i SIMD256_ALIGN32 SIMD256_MAY_ALIAS simd256_v16i_16;
-typedef __m256i SIMD256_ALIGN32 SIMD256_MAY_ALIAS simd256_v32i_8;
-typedef __m256  SIMD256_ALIGN32 SIMD256_MAY_ALIAS simd256_v32f_8;
-typedef __m256i SIMD256_ALIGN32 SIMD256_MAY_ALIAS simd256_v64i_4;
-typedef __m256i SIMD256_ALIGN32 SIMD256_MAY_ALIAS simd256_v64u_4;
-typedef __m256d SIMD256_ALIGN32 SIMD256_MAY_ALIAS simd256_v64f_4;
+typedef __m256i SIMD256_MAY_ALIAS simd256_v8u_32;
+typedef __m256i SIMD256_MAY_ALIAS simd256_v8i_32;
+typedef __m256i SIMD256_MAY_ALIAS simd256_v16u_16;
+typedef __m256i SIMD256_MAY_ALIAS simd256_v16i_16;
+typedef __m256i SIMD256_MAY_ALIAS simd256_v32i_8;
+typedef __m256  SIMD256_MAY_ALIAS simd256_v32f_8;
+typedef __m256i SIMD256_MAY_ALIAS simd256_v64i_4;
+typedef __m256i SIMD256_MAY_ALIAS simd256_v64u_4;
+typedef __m256d SIMD256_MAY_ALIAS simd256_v64f_4;
 #else /* SIMD256_ARCH_NEON2 */
-typedef struct { uint8x16_t  lo, hi; } SIMD256_ALIGN32 SIMD256_MAY_ALIAS simd256_v8u_32;
-typedef struct { int8x16_t   lo, hi; } SIMD256_ALIGN32 SIMD256_MAY_ALIAS simd256_v8i_32;
-typedef struct { uint16x8_t  lo, hi; } SIMD256_ALIGN32 SIMD256_MAY_ALIAS simd256_v16u_16;
-typedef struct { int16x8_t   lo, hi; } SIMD256_ALIGN32 SIMD256_MAY_ALIAS simd256_v16i_16;
-typedef struct { int32x4_t   lo, hi; } SIMD256_ALIGN32 SIMD256_MAY_ALIAS simd256_v32i_8;
-typedef struct { float32x4_t lo, hi; } SIMD256_ALIGN32 SIMD256_MAY_ALIAS simd256_v32f_8;
-typedef struct { int64x2_t   lo, hi; } SIMD256_ALIGN32 SIMD256_MAY_ALIAS simd256_v64i_4;
-typedef struct { uint64x2_t  lo, hi; } SIMD256_ALIGN32 SIMD256_MAY_ALIAS simd256_v64u_4;
-typedef struct { float64x2_t lo, hi; } SIMD256_ALIGN32 SIMD256_MAY_ALIAS simd256_v64f_4;
+typedef struct SIMD256_ALIGN32 { uint8x16_t  lo, hi; } SIMD256_MAY_ALIAS simd256_v8u_32;
+typedef struct SIMD256_ALIGN32 { int8x16_t   lo, hi; } SIMD256_MAY_ALIAS simd256_v8i_32;
+typedef struct SIMD256_ALIGN32 { uint16x8_t  lo, hi; } SIMD256_MAY_ALIAS simd256_v16u_16;
+typedef struct SIMD256_ALIGN32 { int16x8_t   lo, hi; } SIMD256_MAY_ALIAS simd256_v16i_16;
+typedef struct SIMD256_ALIGN32 { int32x4_t   lo, hi; } SIMD256_MAY_ALIAS simd256_v32i_8;
+typedef struct SIMD256_ALIGN32 { float32x4_t lo, hi; } SIMD256_MAY_ALIAS simd256_v32f_8;
+typedef struct SIMD256_ALIGN32 { int64x2_t   lo, hi; } SIMD256_MAY_ALIAS simd256_v64i_4;
+typedef struct SIMD256_ALIGN32 { uint64x2_t  lo, hi; } SIMD256_MAY_ALIAS simd256_v64u_4;
+typedef struct SIMD256_ALIGN32 { float64x2_t lo, hi; } SIMD256_MAY_ALIAS simd256_v64f_4;
 #endif
 
 /* Layout contract: every public type is one 32-byte, 32-byte-aligned

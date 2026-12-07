@@ -70,14 +70,17 @@ simd256_v64f_4   /* f64 × 4  */
 - NEON2：每种元素类型一个自定义 struct，显式标注 32 字节对齐：
 
   ```c
-  typedef struct { uint8x16_t lo, hi; }
-      __attribute__((aligned(32), may_alias)) simd256_v8u_32;
-  typedef struct { int32x4_t lo, hi; }
-      __attribute__((aligned(32), may_alias)) simd256_v32i_8;
-  typedef struct { float32x4_t lo, hi; }
-      __attribute__((aligned(32), may_alias)) simd256_v32f_8;
+  typedef struct __attribute__((aligned(32))) { uint8x16_t lo, hi; }
+      __attribute__((may_alias)) simd256_v8u_32;
+  typedef struct __attribute__((aligned(32))) { int32x4_t lo, hi; }
+      __attribute__((may_alias)) simd256_v32i_8;
+  typedef struct __attribute__((aligned(32))) { float32x4_t lo, hi; }
+      __attribute__((may_alias)) simd256_v32f_8;
   /* ... */
   ```
+
+  MSVC 没有 `may_alias`，用 `__declspec(align(32))` 代替
+  `__attribute__((aligned(32)))`；对齐契约相同。
 
   骨架阶段**不依赖** `uint8x16x2_t` / `vld1q_*_x2`，以规避 MSVC ARM64
   对 `x2` 类型的兼容风险。Phase 2 再评估 `vld1q_*_x2` 的单指令优化。
