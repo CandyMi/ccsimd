@@ -786,6 +786,17 @@ static void test_partial(void) {
             for (k = n; k < 16; k++) CHECK(check[k]==0,         "partial u8 load [n..16) zero");
         }
         simd_store_u8_partial(u8_out, v, n);
+        for (k = 0; k < n; k++)
+            if (u8_out[k] != u8_in[k]) {
+                size_t z;
+                printf("DBG u8 n=%u k=%u got=%02x want=%02x\n  in :",
+                       (unsigned)n, (unsigned)k, u8_out[k], u8_in[k]);
+                for (z = 0; z < 16; z++) printf(" %02x", u8_in[z]);
+                printf("\n  out:");
+                for (z = 0; z < 16; z++) printf(" %02x", u8_out[z]);
+                printf("\n");
+                break;
+            }
         for (k = 0; k < n; k++)  CHECK(u8_out[k]==u8_in[k], "partial u8 store [0..n)");
         for (k = n; k < 16; k++) CHECK(u8_out[k]==0xEE,     "partial u8 store [n..16) untouched");
     }
@@ -802,6 +813,17 @@ static void test_partial(void) {
             for (k = n; k < 8; k++) CHECK(check[k]==0,         "partial u16 load [n..8) zero");
         }
         simd_store_u16_partial(u16_out, v, n);
+        for (k = 0; k < n; k++)
+            if (u16_out[k] != u16_in[k]) {
+                size_t z;
+                printf("DBG u16 n=%u k=%u got=%04x want=%04x\n  in :",
+                       (unsigned)n, (unsigned)k, u16_out[k], u16_in[k]);
+                for (z = 0; z < 8; z++) printf(" %04x", u16_in[z]);
+                printf("\n  out:");
+                for (z = 0; z < 8; z++) printf(" %04x", u16_out[z]);
+                printf("\n");
+                break;
+            }
         for (k = 0; k < n; k++) CHECK(u16_out[k]==u16_in[k], "partial u16 store [0..n)");
         /* 修复：memset 0xEE 后，uint16 元素是 0xEEEE，而非 0xEE */
         for (k = n; k < 8; k++) CHECK(u16_out[k]==0xEEEEu,   "partial u16 store [n..8) untouched");
