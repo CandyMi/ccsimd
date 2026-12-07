@@ -1,0 +1,149 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+env:
+  PREMAKE_VERSION: 5.0.0-beta2
+  PREMAKE_URL: https://github.com/premake/premake-core/releases/download/v5.0.0-beta2
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+        config: [release, scalar]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install premake5
+        run: |
+          curl -fsSL -o /tmp/premake.tar.gz "$PREMAKE_URL/premake-$PREMAKE_VERSION-linux.tar.gz"
+          tar -xzf /tmp/premake.tar.gz -C /tmp
+          sudo install -m 0755 /tmp/premake5 /usr/local/bin/premake5
+      - name: Build and test (x86_64)
+        run: |
+          premake5 --cc=${{ matrix.cc }} gmake
+          make -C build config=${{ matrix.config }}_x86_64
+          exe=$(find bin -type f -name 'ccsimd-test' | head -n 1)
+          "$exe"
+
+  linux-arm64:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu qemu-user-static
+      - name: Install premake5
+        run: |
+          curl -fsSL -o /tmp/premake.tar.gz "$PREMAKE_URL/premake-$PREMAKE_VERSION-linux.tar.gz"
+          tar -xzf /tmp/premake.tar.gz -C /tmp
+          sudo install -m 0755 /tmp/premake5 /usr/local/bin/premake5
+      - name: Cross build and run (ARM64)
+        run: |
+          premake5 --cc=gcc gmake
+          make -C build config=release_arm64 CC=aarch64-linux-gnu-gcc LDFLAGS=-static
+          exe=$(find bin -type f -name 'ccsimd-test' | head -n 1)
+          qemu-aarch64-static "$exe"
+
+  sanitizers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install premake5
+        run: |
+          curl -fsSL -o /tmp/premake.tar.gz "$PREMAKE_URL/premake-$PREMAKE_VERSION-linux.tar.gz"
+          tar -xzf /tmp/premake.tar.gz -C /tmp
+          sudo install -m 0755 /tmp/premake5 /usr/local/bin/premake5
+      - name: ASan + UBSan (x86_64)
+        run: |
+          premake5 --cc=clang gmake
+          make -C build config=asan_x86_64
+          exe=$(find bin -type f -name 'ccsimd-test' | head -n 1)
+          "$exe"
+
+  windows-msvc:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [Win32, x64, ARM64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: microsoft/setup-msbuild@v2
+      - name: Install premake5
+        shell: pwsh
+        run: |
+          curl.exe -fsSL -o premake.zip "$env:PREMAKE_URL/premake-$env:PREMAKE_VERSION-windows.zip"
+          Expand-Archive -Path premake.zip -DestinationPath premake
+      - name: Generate
+        run: premake\premake5.exe vs2022
+      - name: Build
+        shell: pwsh
+        run: msbuild build\ccsimd.sln /m /p:Configuration=Release /p:Platform=${{ matrix.platform }}
+      - name: Run (x86/x64)
+        if: matrix.platform != 'ARM64'
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path bin -Recurse -Filter ccsimd-test.exe | Select-Object -First 1
+          & $exe.FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  windows-mingw:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        toolset: [mingw, clang]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-clang
+            make
+      - name: Install premake5
+        shell: pwsh
+        run: |
+          curl.exe -fsSL -o premake.zip "$env:PREMAKE_URL/premake-$env:PREMAKE_VERSION-windows.zip"
+          Expand-Archive -Path premake.zip -DestinationPath premake
+      - name: Build and test (x86_64)
+        shell: msys2 {0}
+        run: |
+          ./premake/premake5.exe --cc=${{ matrix.toolset }} gmake
+          make -C build config=release_x86_64
+          exe=$(find bin -type f -name 'ccsimd-test.exe' | head -n 1)
+          "$exe"
+
+  freebsd:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          usesh: true
+          prepare: |
+            pkg update -f
+            pkg install -y premake5 gmake
+          run: |
+            premake5 gmake
+            gmake -C build config=release_x86_64
+            exe=$(find bin -type f -name 'ccsimd-test' | head -n 1)
+            "$exe"
+
+  cpp:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: C++17 header check
+        run: |
+          printf '#include "ccsimd.h"\nint main(void){ simd_v8u_16 a = simd_set1_u8(1); (void)a; return 0; }\n' > /tmp/t.cpp
+          g++ -std=c++17 -O2 -msse4.1 -Wall -Wextra -I. /tmp/t.cpp -o /tmp/t
+          /tmp/t

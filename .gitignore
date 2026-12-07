@@ -1,0 +1,7 @@
+build/
+bin/
+obj/
+*.o
+test
+test-scalar
+test-asan
