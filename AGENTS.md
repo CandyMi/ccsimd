@@ -12,12 +12,21 @@ scalar reference backend. C11 and C++17.
   `--no-bench` runs the correctness suite only.
 - `premake5.lua` — build description: Release/Debug/Asan/Scalar ×
   x86/x86_64/ARM64.
+- `README.md` / `README.zh-CN.md` — English and Simplified Chinese entry
+  points.  They must stay structurally in sync; `API.md` is the single
+  English API reference.
+- `API.md` — types, operations and the semantic contract.
 - `.github/workflows/ci-x86.yml`, `ci-x86_64.yml`, `ci-arm64.yml` — Windows,
   Linux, FreeBSD and cross-ARM coverage split by architecture; the x86_64
-  workflow also produces lcov coverage, the ARM64 workflow checks API
-  consistency across backends.
+  workflow also produces x86_64/scalar lcov coverage and checks the
+  bilingual README structure, the ARM64 workflow checks API consistency
+  across backends.
 - `tools/check_api.sh` — compares the public function and macro sets of the
   x86, NEON and scalar backends (needs GCC and the aarch64 cross compiler).
+- `tools/check_docs.py` — checks that the two READMEs have matching headings,
+  code blocks, tables, links and coverage values.
+- `tools/check_coverage.py` — compares the README coverage baseline with the
+  measured CI values and enforces the minimum thresholds.
 
 ## Commands
 
@@ -33,6 +42,9 @@ make -C build config=asan_x86_64
 
 ./bin/Release_x86_64/ccsimd-test
 ./bin/Scalar_x86_64/ccsimd-test
+
+python3 tools/check_docs.py
+python3 tools/check_coverage.py coverage.json README.md README.zh-CN.md
 ```
 
 Windows: `msbuild build\ccsimd.sln /p:Configuration=Release /p:Platform=x64`.
@@ -77,6 +89,20 @@ types are typedefs over native intrinsics, so raw intrinsics remain usable.
   scalar builds may be auto-vectorized.
 - CI must pass on Windows (MSVC/MinGW/clang), Ubuntu (x86_64/ARM64) and
   FreeBSD. macOS is intentionally out of scope.
+
+## Documentation
+
+- `README.md` and `README.zh-CN.md` must be updated together.  Heading
+  levels, code blocks, tables, links and coverage values are checked by
+  `tools/check_docs.py`; run it before committing.
+- Keep the API reference in `API.md` only (English).  The Chinese README
+  links to it instead of duplicating the operation list.
+- The coverage baseline lives in the `<!-- coverage:start/end -->` block of
+  both READMEs.  CI measures the x86_64 and scalar backends and runs
+  `tools/check_coverage.py`; update both tables together when coverage
+  changes.
+- Compatibility and consistency tables must match the real CI matrix and
+  the API consistency job.
 
 ## Commits
 

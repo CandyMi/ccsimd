@@ -62,30 +62,59 @@ jobs:
           curl -fsSL -o "$RUNNER_TEMP/premake.tar.gz" "$PREMAKE_URL/premake-$PREMAKE_VERSION-linux.tar.gz"
           tar -xzf "$RUNNER_TEMP/premake.tar.gz" -C "$RUNNER_TEMP/premake"
           sudo install -m 0755 "$RUNNER_TEMP/premake/premake5" /usr/local/bin/premake5
-      - name: Build with gcov
+      - name: Measure x86_64 backend
         run: |
           premake5 --cc=gcc gmake
           make -C build config=debug_x86_64 CFLAGS="--coverage" LDFLAGS="--coverage"
           ./bin/Debug_x86_64/ccsimd-test --no-bench
-      - name: Report
+          lcov --capture --directory build/obj --output-file x86.info --ignore-errors mismatch
+          lcov --extract x86.info '*/ccsimd.h' --output-file x86_lib.info
+          lcov --list x86_lib.info | tee x86.txt
+          lines=$(lcov --summary x86_lib.info 2>&1 | sed -n 's/.*lines\.*: *\([0-9.]*\)%.*/\1/p')
+          funcs=$(lcov --summary x86_lib.info 2>&1 | sed -n 's/.*functions\.*: *\([0-9.]*\)%.*/\1/p')
+          [ -n "$lines" ] && [ -n "$funcs" ] || { echo "cannot parse lcov summary"; exit 1; }
+          echo "X86_LINES=$lines" >> "$GITHUB_ENV"
+          echo "X86_FUNCS=$funcs" >> "$GITHUB_ENV"
+      - name: Measure scalar backend
         run: |
-          lcov --capture --directory build/obj --output-file coverage.info \
-               --ignore-errors mismatch
-          lcov --remove coverage.info '/usr/*' --output-file coverage.info
-          lcov --list coverage.info | tee coverage.txt
-          genhtml coverage.info --output-directory coverage-html
+          make -C build config=debug_x86_64 clean
+          make -C build config=debug_x86_64 CFLAGS="--coverage -DCCSIMD_FORCE_SCALAR" LDFLAGS="--coverage"
+          ./bin/Debug_x86_64/ccsimd-test --no-bench
+          lcov --capture --directory build/obj --output-file scalar.info --ignore-errors mismatch
+          lcov --extract scalar.info '*/ccsimd.h' --output-file scalar_lib.info
+          lcov --list scalar_lib.info | tee scalar.txt
+          lines=$(lcov --summary scalar_lib.info 2>&1 | sed -n 's/.*lines\.*: *\([0-9.]*\)%.*/\1/p')
+          funcs=$(lcov --summary scalar_lib.info 2>&1 | sed -n 's/.*functions\.*: *\([0-9.]*\)%.*/\1/p')
+          [ -n "$lines" ] && [ -n "$funcs" ] || { echo "cannot parse lcov summary"; exit 1; }
+          echo "SCALAR_LINES=$lines" >> "$GITHUB_ENV"
+          echo "SCALAR_FUNCS=$funcs" >> "$GITHUB_ENV"
+      - name: Check coverage baseline
+        run: |
+          printf '{"x86_64": {"lines": %s, "functions": %s}, "scalar": {"lines": %s, "functions": %s}}\n' \
+            "$X86_LINES" "$X86_FUNCS" "$SCALAR_LINES" "$SCALAR_FUNCS" > coverage.json
+          cat coverage.json
+          python3 tools/check_coverage.py coverage.json README.md README.zh-CN.md \
+            --min-lines 95 --min-functions 95
           {
-            echo "### Coverage"
+            echo "### Coverage (library: ccsimd.h)"
             echo '```'
-            cat coverage.txt
+            cat x86.txt
+            cat scalar.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+          genhtml x86_lib.info --output-directory coverage-html/x86_64
+          genhtml scalar_lib.info --output-directory coverage-html/scalar
       - uses: actions/upload-artifact@v4
         with:
           name: coverage
           path: |
-            coverage.info
-            coverage.txt
+            coverage.json
+            x86.info
+            x86_lib.info
+            x86.txt
+            scalar.info
+            scalar_lib.info
+            scalar.txt
             coverage-html
 
   windows-msvc:
@@ -159,3 +188,10 @@ jobs:
           printf '#include "ccsimd.h"\nint main(void){ simd_v8u_16 a = simd_set1_u8(1); (void)a; return 0; }\n' > /tmp/t.cpp
           g++ -std=c++17 -O2 -msse4.1 -Werror -pedantic -Wall -Wextra -I. /tmp/t.cpp -o /tmp/t
           /tmp/t
+
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check bilingual README structure
+        run: python3 tools/check_docs.py
