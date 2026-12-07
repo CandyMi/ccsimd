@@ -346,13 +346,23 @@ static inline uint64_t simd_priv_load_bytes(const uint8_t* p, size_t n)
 }
 
 #if defined(SIMD_ARCH_X86)
+/* MSVC only declares _mm_cvtsi64_si128 for 64-bit targets. */
+static inline __m128i simd_priv_u64_to_128(uint64_t v)
+{
+#if defined(_M_X64) || defined(__x86_64__)
+    return _mm_cvtsi64_si128((long long)v);
+#else
+    return _mm_set_epi32(0, 0, (int32_t)(v >> 32), (int32_t)v);
+#endif
+}
+
 /* Load 0..15 bytes into the low lanes, zero-filling the rest. */
 static inline __m128i simd_priv_load_bytes_128(const uint8_t* p, size_t n)
 {
     if (n <= 8)
-        return _mm_cvtsi64_si128((long long)simd_priv_load_bytes(p, n));
+        return simd_priv_u64_to_128(simd_priv_load_bytes(p, n));
     return _mm_unpacklo_epi64(_mm_loadl_epi64((const __m128i*)p),
-        _mm_cvtsi64_si128((long long)simd_priv_load_bytes(p + 8, n - 8)));
+        simd_priv_u64_to_128(simd_priv_load_bytes(p + 8, n - 8)));
 }
 
 static inline simd_v8u_16 simd_load_u8_partial(const uint8_t* p, size_t n)
